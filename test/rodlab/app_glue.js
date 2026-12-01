@@ -33,7 +33,7 @@
   const drawn=()=>{ rebuildTube(true); return spy.r/(0.5*thickCoef*(per(verts)/UNIT_DIV)); };   // нарисованный диаметр в долях заданного (независимо от tubeRadius страницы)
   const clearDrawn=()=>lab? +lab.clearance(flat(verts), 3*2*(rebuildTube(true), spy.r)).clear.toFixed(6) : null;   // запрет 3×D относительно НАРИСОВАННОЙ нити
   const rknot=(n, seed)=>seeded(seed, ()=>{ let t=0; do{ randomKnot(n); }while(isUnknot && t++<30); });
-  const stubEnd=(reason)=>{ const r=_rod, s0=r.step; r.step=function(){ const o=s0.call(r); return Object.assign({}, o, {done:true, reason}); }; };   // ядро объявляет конец попытки с заданной причиной на следующем шаге
+  const stubEnd=(reason, frozen)=>{ const r=_rod, s0=r.step; r.step=function(){ const o=frozen? r.info : s0.call(r); return Object.assign({}, o, {done:true, reason}); }; };   // frozen — без настоящего шага (быстрое ядро успевает набухнуть за один шаг)   // ядро объявляет конец попытки с заданной причиной на следующем шаге
   const calls0=window.__knotRod().oldEnergyCalls||0;
 
   if(only.includes('cap')){ const c0=ROD_CAP_MIN, c1=ROD_CAP_PER_N; fresh(()=>H.clickPreset('trefoil'), 1, 5); ROD_CAP_MIN=40; ROD_CAP_PER_N=0;
@@ -139,7 +139,7 @@
       inflate:_inflate, tubeOk:Math.abs(tubeRadius-tubeExpect)<1e-12, E:+normE().toFixed(3), clear:clearNow(), det:[knotDet,_detRobust(3)], ms:Date.now()-t0, status:status().slice(0,200)};
     thickCoef=5; H.setSlider('thick', 5);
     checks.jamMapped=!H.running() && mono && _inflate===1 && out.jam.tubeOk && out.jam.det[0]===out.jam.det[1] && (out.jam.clear===null || out.jam.clear>=0.999) && Math.abs(out.jam.thickFit-inflLast)<2e-3 &&
-      /swelling stopped at \d+% · stopped at the step limit/.test(out.jam.status) && !/thread fits|reduce Thick/.test(out.jam.status) && /@\d+%/.test(out.jam.status) && (kn!=='trefoil' || tc<80 || (out.jam.thickFit<0.9 && out.jam.L_over_s_fit>=16.37*0.995)); }   // тоньше идеального трилистника (L/s = 16.37) нить поместиться не может
+      (out.jam.reason==='jammed'? /thread fits at \d+% of the set thickness/.test(out.jam.status) : (/swelling stopped at \d+% · stopped at the step limit/.test(out.jam.status) && !/thread fits|reduce Thick/.test(out.jam.status))) && /@\d+%/.test(out.jam.status) && (kn!=='trefoil' || tc<80 || (out.jam.thickFit<0.9 && out.jam.L_over_s_fit>=16.37*0.995)); }   // тоньше идеального трилистника (L/s = 16.37) нить поместиться не может
 
   if(only.includes('notes')){ const N_={};
     // (1) ядро сообщило 'jammed' при набухании < 100 %: «thread fits at NN%», метка @NN%, совет уменьшить Thick — и в одиночном прогоне
@@ -155,7 +155,7 @@
     N_.stalledFull={infl:i3, status:status()};
     checks.noteStalledFull=i3===1 && /· stopped: no further progress/.test(N_.stalledFull.status) && !/swelling stopped|thread fits|@\d+%/.test(N_.stalledFull.status);
     // (4) серия: первая попытка остановлена при набухании < 100 %, вторая дошла до полной толщины — «1 of 2 tries did not reach the full thickness», Min — вторая
-    fresh(()=>rknot(12, 4242), 2, 6); seeded(12, ()=>{ H.play(); H.step(3); const i4=_inflate; stubEnd('stalled'); H.step(1); N_.seriesThin={infl1:+i4.toFixed(4), round:_msRound}; runEnd(60000); });
+    fresh(()=>rknot(12, 4242), 2, 6); seeded(12, ()=>{ H.play(); H.step(1); const i4=_inflate; stubEnd('stalled', true); H.step(1); N_.seriesThin={infl1:+i4.toFixed(4), round:_msRound}; runEnd(60000); });
     N_.seriesThin.status=status(); N_.seriesThin.thick=_msThick.slice(); N_.seriesThin.bestRound=_msBest? _msBest.round : null; N_.seriesThin.clearDrawn=clearDrawn();
     checks.noteSeriesThin=N_.seriesThin.infl1<1 && N_.seriesThin.round===1 && !H.running() && /1 of 2 tries did not reach the full thickness/.test(N_.seriesThin.status) && !/thinner thread|reduce Thick/.test(N_.seriesThin.status) &&
       /^P done · Min: [\d.e+]+ \(1: [\d.e+]+@\d+%, 2: [\d.e+]+\)/.test(N_.seriesThin.status) && N_.seriesThin.bestRound===1 && (N_.seriesThin.clearDrawn===null || N_.seriesThin.clearDrawn>=0.999);
