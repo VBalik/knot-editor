@@ -23,6 +23,8 @@
 //   breathe   — «дыхание» толщины: k циклов s → s·up → s без ожидания покоя наверху. {up=2, hold=30, k=3}
 //   pulsewave — окна жёсткости на набухшей нити: набухнуть как в pulse (до top), там прогнать wave, вернуться. {top, +поля wave}
 // Модуль: require('./stirlab.js') → {loadState, makeCtx, moves, measure, runProgram}.
+// --- КОПИЯ линии pear-soft (test/out/pear/pear-soft): добавлен приём pear — «груша» как внешняя сила (rod.setExt), см. runPear;
+//     окружение PERT=<eps> PERTK=<k> — возмущение входа x·(1 + eps·sin(k·(i+1))) покоординатно (разные старты).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -135,14 +137,18 @@ function runRepel(ctx, cfg, wave) {
   const P = rc ? (ctx.P || (ctx.P = { ij: new Int32Array(1 << 16), n: 0, builds: 0 })) : null; let acc = Infinity, pairsSum = 0, rcSum = 0;
   const gyr = function (x) { let cx = 0, cy = 0, cz = 0, r2 = 0; for (let i = 0; i < N; i++) { cx += x[3 * i]; cy += x[3 * i + 1]; cz += x[3 * i + 2]; } cx /= N; cy /= N; cz /= N; for (let i = 0; i < N; i++) { const a = x[3 * i] - cx, b = x[3 * i + 1] - cy, c2 = x[3 * i + 2] - cz; r2 += a * a + b * b + c2 * c2; } return Math.sqrt(r2 / N); };
   const x0 = Float64Array.from(rod.x); let k = 0, rej = 0, loose = false; const trace = [];
+  let extLow = 0, extMin = 1, extZero = 0, fs = 1; const revive = !!cfg.revive;      // pear-soft: см. комментарий «сила потеряна» в runPear
   // выход: Ê под силой ниже exitE (окружность) или ниже доли exitFrac от Ê покоя до Stir (почти развязан — хвост снимет P)
   const exitE = Math.max(cfg.exitE || 2.5, (cfg.exitFrac || 0) * (ctx.Erest || lab.normE(x0)));
   for (; k < steps && !out(ctx); k++) {
     if (wave) { for (let w = 0; w < W; w++) cen[w] = off + w * N / W + dir * k * speed; waveProfile(K, N, cen, sig, mul); rod.setStiffMul(K); }
     if (rc0) { if (acc > 0.5 * skin) { if (rcRg) { rc = Math.max(rc0, rcRg * gyr(rod.x)); skin = Math.max(2 * L0, 0.15 * rc); } repelListBuild(rod.x, N, rc + skin, a0, P); acc = 0; } repelForceList(rod.x, N, L0, c, rc, amp, F, P); pairsSum += P.n; rcSum += rc / L0; }
     else repelForce(rod.x, N, L0, c, a0, amp, F);
+    if (fs < 1) for (let q = 0; q < 3 * N; q++) F[q] *= fs;
     rod.setExt(F);
     const i = rod.step(); if (i.rejected) rej++; else acc += i.moved;
+    if (i.extScale !== undefined && i.extScale < 1) { extLow++; if (i.extScale < extMin) extMin = i.extScale; }
+    if (i.driven && i.extScale === 0) { extZero++; if (revive) { rod.setExt(null); fs = 1 / 1024; } } else if (fs < 1 && !i.rejected) fs = Math.min(1, 2 * fs);
     // развязался: под отталкиванием и окном жёсткости Ê окружности чуть выше 1, у любого настоящего узла и клубка — много выше
     if (k % 20 === 19 && lab.normE(rod.x) < exitE) { k++; loose = true; break; }
     if (cfg.trace && k % cfg.trace === cfg.trace - 1) trace.push([k + 1, +lab.normE(rod.x).toFixed(1), lab.knotInvariant(rod.x).crossings]);
@@ -151,6 +157,145 @@ function runRepel(ctx, cfg, wave) {
   ctx.steps += k; ctx.lastShift = shiftR(x0, rod.x);
   const r = { drvSteps: k, rej: rej, shiftR: ctx.lastShift, Edrv: +lab.normE(rod.x).toFixed(3), loose: loose }; if (cfg.trace) r.trace = trace;
   if (rc0 && k) { r.pairs = Math.round(pairsSum / k); r.builds = P.builds; P.builds = 0; r.rcMean = +(rcSum / k).toFixed(1); }
+  r.extLow = extLow; r.extMin = +extMin.toPrecision(3); r.extZero = extZero;
+  return r;
+}
+
+// ======================= «Груша» как сила (линия pear-soft) =======================
+// Груша — участок нити, который отталкивает от себя все остальные вершины сильнее и/или с большего расстояния, чем обычное
+// самоотталкивание Stir. Огибающая p_i ∈ [0,1] (у «мексиканской шляпы» есть отрицательные крылья) — гладкая шапочка полной
+// ширины w·N вокруг центра, центры скользят вдоль нити. Сила пары (i, j), дуга > a0:
+//   g = W·fac·λ³/(r² + λ²c²)²  при r < λ·rc,   fac = bg + a_i + a_j (не меньше 0),   λ = 1 + Z·max(p_i⁺, p_j⁺)
+//   a_i = A·p_i при p_i > 0;  a_i = lobe·bg·p_i при p_i < 0 (крылья шляпы: на флангах слабее стандартного);
+//   W = amp·L0⁴/N — вес стандартного самоотталкивания; bg = 1 — стандартное отталкивание включено, 0 — работают только груши.
+//   (а) A > 0, Z = 0: только амплитуда — стандартная сила пары, умноженная на 1 + A·(p_i + p_j);
+//   (б) Z > 0: «запретная зона растёт» — та же по величине сила, растянутая по расстоянию в λ раз (ядро λc, радиус λ·rc);
+//   (в) B > 0: отдельный короткий шар радиуса Rb = Zb·max(L0, s) вокруг вершин груши: добавка B·L0·max(p_i⁺, p_j⁺)·(1 − r/Rb)²·r̂
+//       (масштаб max(L0, s), как у rc: у тонкой нити s ≪ L0, и шар в единицах s оказался бы меньше ребра).
+// Всё — простые циклы по Float64Array без выделений памяти на шаге (годится для переноса в страницу).
+// формы: 0 gauss (σ = h/2, h = w·N/2 — полуширина), 1 hann (приподнятый косинус на |d| ≤ h), 2 mex (шляпа, σ = h: шапочка на
+// |d| < h, крылья до −0.446 за её пределами)
+function pearEnvelope(p, N, cen, K, h, shape) {
+  p.fill(0);
+  const cut = shape === 0 ? Math.ceil(2 * h) : shape === 1 ? Math.ceil(h) : Math.ceil(4 * h), cutN = Math.min(cut, (N - 1) >> 1);
+  for (let k = 0; k < K; k++) {
+    const c = cen[k], c0 = Math.round(c);
+    for (let d = -cutN; d <= cutN; d++) {
+      const i = ((c0 + d) % N + N) % N, u = (c0 + d - c) / h; let q;
+      if (shape === 0) q = Math.exp(-2 * u * u);
+      else if (shape === 1) q = u > -1 && u < 1 ? 0.5 + 0.5 * Math.cos(Math.PI * u) : 0;
+      else q = (1 - u * u) * Math.exp(-0.5 * u * u);
+      p[i] += q;
+    }
+  }
+  for (let i = 0; i < N; i++) if (p[i] > 1) p[i] = 1;
+}
+// список пар: пара берётся, если r < max(Rv[i], Rv[j]); Rv — радиус действия вершины (у вершин груши он больше), Rmax — наибольший
+function pearListBuild(x, N, a0, Rv, Rmax, P) {
+  const S3 = Math.sqrt(3), RL1 = S3 * Rmax; let n = 0, cap = P.ij.length >> 1;
+  for (let i = 0; i < N; i++) {
+    const xi = x[3 * i], yi = x[3 * i + 1], zi = x[3 * i + 2], Ri = Rv[i];
+    for (let j = i + a0 + 1; j < N; j++) {
+      if (N - (j - i) <= a0) break;
+      const dx = xi - x[3 * j], dy = yi - x[3 * j + 1], dz = zi - x[3 * j + 2], m = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
+      if (m > RL1) continue;                                   // дешёвый отсев по сумме модулей
+      const R = Ri > Rv[j] ? Ri : Rv[j];
+      if (m > S3 * R || dx * dx + dy * dy + dz * dz > R * R) continue;
+      if (n === cap) { const nw = new Int32Array(4 * cap); nw.set(P.ij); P.ij = nw; cap *= 2; }
+      P.ij[2 * n] = i; P.ij[2 * n + 1] = j; n++;
+    }
+  }
+  P.n = n; P.builds++; return n;
+}
+// сила: W = amp·L0⁴/N; av — добавка амплитуды вершины, lam — множитель зоны вершины (1 + Z·p⁺), pe — p⁺ (для шара),
+// inp — признак «вершина в груше» (p ≠ 0): пары без такого признака считаются как стандартное самоотталкивание
+function pearForceList(x, c, rc, W, bg, av, lam, pe, inp, ballB, ballR, F, P) {
+  F.fill(0); const c2 = c * c, rc2 = rc * rc, wb = W * bg, bR2 = ballR * ballR, ij = P.ij;
+  for (let q = 0, n = P.n; q < n; q++) {
+    const i = ij[2 * q], j = ij[2 * q + 1], i3 = 3 * i, j3 = 3 * j, dx = x[i3] - x[j3], dy = x[i3 + 1] - x[j3 + 1], dz = x[i3 + 2] - x[j3 + 2], r2 = dx * dx + dy * dy + dz * dz;
+    let g;
+    if ((inp[i] | inp[j]) === 0) {                                // обычная пара: стандартное самоотталкивание
+      if (wb === 0 || r2 > rc2) continue;
+      const t = r2 + c2; g = wb / (t * t);
+    } else {                                                   // пара груши
+      const l = lam[i] > lam[j] ? lam[i] : lam[j], l2 = l * l; let f = bg + av[i] + av[j]; g = 0;
+      if (f > 0 && r2 <= rc2 * l2) { const t = r2 + c2 * l2; g = W * f * l * l2 / (t * t); }
+      if (ballB > 0 && r2 < bR2) { const pm = pe[i] > pe[j] ? pe[i] : pe[j]; if (pm > 0) { const r = Math.sqrt(r2), u = 1 - r / ballR; g += ballB * pm * u * u / (r + 1e-300); } }
+      if (g === 0) continue;
+    }
+    F[i3] += g * dx; F[i3 + 1] += g * dy; F[i3 + 2] += g * dz; F[j3] -= g * dx; F[j3 + 1] -= g * dy; F[j3 + 2] -= g * dz;
+  }
+}
+// фаза под грушами. cfg: K (число груш, 0 — без груш), w (полная ширина, доля N), v (вершин/шаг), laps, dir ('alt'|'same'),
+//   offset (сдвиг фаз, доля N), shape ('gauss'|'hann'|'mex'), lobe, A, Z, B, Zb; стандартное отталкивание: amp, bg (1|0), core, a0,
+//   rc, rcRg; «жёсткая груша»: smul (множитель жёсткости в центре груши), swidth (σ, доля N); отдельное окно жёсткости нынешнего
+//   Stir: wave:{mul, width, speed, dir, offset, waves}; выход: exitE, exitFrac; steps — явное число шагов; trace — шаг трассы
+function runPear(ctx, cfg) {
+  const rod = ctx.rod, N = ctx.N, L0 = rod.L0, s = ctx.s; if (!rod.setExt) throw new Error('stirlab: this engine has no setExt');
+  const amp = cfg.amp === undefined ? 100 : cfg.amp, bg = cfg.bg === undefined ? 1 : (cfg.bg ? 1 : 0), c = (cfg.core === undefined ? 4 : cfg.core) * s, a0 = cfg.a0 === undefined ? 8 : cfg.a0;
+  const K = cfg.K === undefined ? 2 : cfg.K, h = Math.max(2, (cfg.w === undefined ? 0.05 : cfg.w) * N / 2), v = cfg.v || 0.25, laps = cfg.laps || 1;
+  const shape = ({ gauss: 0, hann: 1, mex: 2 })[cfg.shape || 'gauss']; if (shape === undefined) throw new Error('stirlab: unknown pear shape ' + cfg.shape);
+  const A = cfg.A === undefined ? 10 : cfg.A, Z = cfg.Z || 0, lobe = cfg.lobe === undefined ? 1 : cfg.lobe, ballB = (cfg.B || 0) * L0, ballR = (cfg.Zb || 0) * Math.max(L0, s);
+  const off = (cfg.offset || 0) * N, W = amp * L0 * L0 * L0 * L0 / N, F = ctx.F || (ctx.F = new Float64Array(3 * N));
+  const p = new Float64Array(N), av = new Float64Array(N), lam = new Float64Array(N).fill(1), pe = new Float64Array(N), inp = new Uint8Array(N), Rv = new Float64Array(N), cen = new Float64Array(Math.max(1, K)), dirs = new Int8Array(Math.max(1, K));
+  for (let k = 0; k < K; k++) dirs[k] = cfg.dir === 'same' ? 1 : cfg.dir === 'neg' ? -1 : (k % 2 ? -1 : 1);
+  // жёсткость: окна вместе с грушами (smul) и/или отдельное окно нынешнего Stir (wave)
+  const smul = cfg.smul || 0, ssig = Math.max(1.5, (cfg.swidth === undefined ? 0.01 : cfg.swidth) * N), wv = cfg.wave || null;
+  const wmul = wv ? (wv.mul === undefined ? 1e4 : wv.mul) : 0, wsig = wv ? Math.max(1.5, (wv.width === undefined ? 0.01 : wv.width) * N) : 0, wW = wv ? (wv.waves || 1) : 0, wspeed = wv ? (wv.speed || 0.1) : 0, wdir = wv && wv.dir === -1 ? -1 : 1, woff = wv ? (wv.offset || 0) * N : 0;
+  const Km = (smul || wv) ? new Float64Array(N) : null, Kt = (smul && wv) ? new Float64Array(N) : null, wcen = wv ? new Array(wW) : null, pcen = smul ? new Array(K) : null;
+  const steps = cfg.steps || Math.ceil(laps * N / (K ? v : (wspeed || v)));
+  const rc0 = (cfg.rc === undefined ? 8 : cfg.rc) * Math.max(L0, s), rcRg = cfg.rcRg === undefined ? 0.3 : cfg.rcRg; let rc = rc0, skin = Math.max(2 * L0, 0.15 * rc);
+  const P = ctx.P || (ctx.P = { ij: new Int32Array(1 << 16), n: 0, builds: 0 }); P.builds = 0;
+  const gyr = function (x) { let cx = 0, cy = 0, cz = 0, r2 = 0; for (let i = 0; i < N; i++) { cx += x[3 * i]; cy += x[3 * i + 1]; cz += x[3 * i + 2]; } cx /= N; cy /= N; cz /= N; for (let i = 0; i < N; i++) { const a = x[3 * i] - cx, b = x[3 * i + 1] - cy, c2 = x[3 * i + 2] - cz; r2 += a * a + b * b + c2 * c2; } return Math.sqrt(r2 / N); };
+  const moving = K > 0 && (Z > 0 || ballB > 0 || !bg);      // список зависит от положения груш
+  const x0 = Float64Array.from(rod.x); let k = 0, rej = 0, loose = false, acc = Infinity, travel = Infinity, pairsSum = 0, rcSum = 0, extMin = 1, extLow = 0, tF = 0n; const trace = [];
+  const exitE = Math.max(cfg.exitE || 2.5, (cfg.exitFrac || 0) * (ctx.Erest || lab.normE(x0)));
+  // фазы груш и окна продолжаются между повторами приёма (счётчик ведомых шагов ctx.pearStep): окно, идущее медленнее груш, не
+  // прыгает назад в начале следующего повтора
+  const k0 = ctx.pearStep || 0;
+  // «Сила потеряна» (находка этой линии, ядро до 5.01-exp): после ~24 отклонённых ведомых шагов подряд ядро убавляло внешнюю
+  // силу до точного нуля (extBack = 0) и вернуть её уже не могло (возврат ×2 за принятый шаг от нуля оставался нулём) — дальше
+  // весь ход шёл без силы, хотя setExt вызывается каждый шаг (info.extScale = 0). С 5.01-exp ядро возвращает силу само (с 1/1024,
+  // rod.NOTES §20), и по умолчанию стенд, как и страница, ничего не добавляет. revive:true — прежнее лекарство через API для
+  // старых ядер: setExt(null) (сбрасывает убавление) и своя плавная подача силы множителем fs = 1/1024, ×2 за принятый шаг до 1.
+  let extZero = 0, fs = 1; const revive = cfg.revive === true;
+  for (; k < steps && !out(ctx); k++) {
+    const kk = k0 + k;
+    if (Km) {
+      if (wv) { for (let q = 0; q < wW; q++) wcen[q] = woff + q * N / wW + wdir * kk * wspeed; waveProfile(Km, N, wcen, wsig, wmul); }
+      if (smul) { for (let q = 0; q < K; q++) pcen[q] = off + q * N / K + dirs[q] * kk * v; if (wv) { waveProfile(Kt, N, pcen, ssig, smul); for (let i = 0; i < N; i++) if (Kt[i] > Km[i]) Km[i] = Kt[i]; } else waveProfile(Km, N, pcen, ssig, smul); }
+      rod.setStiffMul(Km);
+    }
+    const t0 = process.hrtime.bigint();
+    if (K) {
+      for (let q = 0; q < K; q++) cen[q] = off + q * N / K + dirs[q] * kk * v;
+      pearEnvelope(p, N, cen, K, h, shape);
+      for (let i = 0; i < N; i++) { const q = p[i]; inp[i] = q !== 0 ? 1 : 0; if (q > 0) { av[i] = A * q; pe[i] = q; lam[i] = 1 + Z * q; } else { av[i] = lobe * bg * q; pe[i] = 0; lam[i] = 1; } }
+    }
+    if (acc > 0.5 * skin || (moving && travel >= 1)) {
+      const x = rod.x; rc = Math.max(rc0, rcRg ? rcRg * gyr(x) : 0); skin = Math.max(2 * L0, 0.15 * rc); let Rmax = 0;
+      for (let i = 0; i < N; i++) {        // радиус вершины: с запасом на сдвиг груши на одну вершину до следующей сборки
+        const pm = Math.max(pe[i], pe[(i + 1) % N], pe[(i + N - 1) % N]); let R = bg ? rc : 0;
+        if (pm > 0) R = Math.max(R, rc * (1 + Z * pm), ballR);
+        if (R > 0) R += skin; Rv[i] = R; if (R > Rmax) Rmax = R;
+      }
+      pearListBuild(x, N, a0, Rv, Rmax, P); acc = 0; travel = 0;
+    }
+    pearForceList(rod.x, c, rc, W, bg, av, lam, pe, inp, ballB, ballR, F, P); pairsSum += P.n; rcSum += rc / L0;
+    tF += process.hrtime.bigint() - t0;
+    if (fs < 1) for (let q = 0; q < 3 * N; q++) F[q] *= fs;
+    rod.setExt(F);
+    const i = rod.step(); if (i.rejected) rej++; else acc += i.moved; travel += v;
+    if (i.extScale !== undefined && i.extScale < 1) { extLow++; if (i.extScale < extMin) extMin = i.extScale; }
+    if (i.driven && i.extScale === 0) { extZero++; if (revive) { rod.setExt(null); fs = 1 / 1024; } } else if (fs < 1 && !i.rejected) fs = Math.min(1, 2 * fs);
+    if (k % 20 === 19 && lab.normE(rod.x) < exitE) { k++; loose = true; break; }
+    if (cfg.trace && k % cfg.trace === cfg.trace - 1) trace.push([k + 1, +lab.normE(rod.x).toFixed(1), lab.knotInvariant(rod.x).crossings]);
+  }
+  if (Km) rod.setStiffMul(null);
+  ctx.pearStep = k0 + k;
+  ctx.steps += k; ctx.lastShift = shiftR(x0, rod.x);
+  const r = { drvSteps: k, rej: rej, shiftR: ctx.lastShift, Edrv: +lab.normE(rod.x).toFixed(3), loose: loose }; if (cfg.trace) r.trace = trace;
+  if (k) { r.pairs = Math.round(pairsSum / k); r.builds = P.builds; r.rcMean = +(rcSum / k).toFixed(1); r.msForce = +(Number(tF) / 1e6 / k).toFixed(3); r.extLow = extLow; r.extMin = +extMin.toPrecision(3); r.extZero = extZero; }
   return r;
 }
 
@@ -213,6 +358,8 @@ const moves = {
   repel: function (ctx, cfg) { const r = runRepel(ctx, cfg, false); if (!cfg.stay || r.loose) r.back = back(ctx); return r; },
   // окно жёсткости под самоотталкиванием (связка прежней физики «W1 + расталкивание»): поля wave + repel
   rwave: function (ctx, cfg) { const r = runRepel(ctx, cfg, true); if (!cfg.stay || r.loose) r.back = back(ctx); return r; },
+  // груши (скользящие участки усиленного отталкивания) — см. runPear; stay — не возвращаться к покою после хода
+  pear: function (ctx, cfg) { const r = runPear(ctx, cfg); if (!cfg.stay || r.loose) r.back = back(ctx); return r; },
   pulsewave: function (ctx, cfg) { const u = swellUp(ctx, cfg); let w = 0; if (u.why !== 'circle') w = runWave(ctx, cfg); return { up: u.steps, why: u.why, fit: u.fit, waveSteps: w, back: back(ctx) }; }
 };
 
@@ -232,7 +379,9 @@ function runProgram(ctx, program, log) {
 function main() {
   const file = process.argv[2], prog = JSON.parse(process.argv[3] || '[]'), env = process.env;
   if (!file) { console.error('usage: node test/rodlab/stirlab.js <state.json> \'<program json>\''); process.exit(2); }
-  const st = loadState(file, { thin: env.THIN === '1', ratio: env.RATIO ? +env.RATIO : 0 }), ctx = makeCtx(st, env.ENGINE);
+  const st = loadState(file, { thin: env.THIN === '1', ratio: env.RATIO ? +env.RATIO : 0 });
+  if (env.PERT) { const e = +env.PERT, q = +(env.PERTK || 1), x = st.x; for (let k = 0; k < x.length; k++) x[k] *= 1 + e * Math.sin(q * (k + 1)); }      // другой старт: возмущение входа порядка округления
+  const ctx = makeCtx(st, env.ENGINE);
   if (env.MAXSEC) ctx.maxSec = +env.MAXSEC;
   const quiet = env.QUIET === '1', log = quiet ? null : function (row, p) { console.log(JSON.stringify(Object.assign({ cfg: p }, row))); };
   let start = null;
@@ -246,4 +395,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { loadState, makeCtx, moves, measure, runProgram, settle, swellUp, back, runWave, waveProfile, isCircle, repelForce, runRepel, shiftR };
+module.exports = { loadState, makeCtx, moves, measure, runProgram, settle, swellUp, back, runWave, waveProfile, isCircle, repelForce, runRepel, shiftR, runPear, pearEnvelope, pearListBuild, pearForceList };

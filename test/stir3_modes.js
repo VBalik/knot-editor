@@ -1,0 +1,382 @@
+// stir3_modes.js — Stir 1 / Stir 2 (pears) / Stir 3 (stiffness waves) on the ROD engine, through the page (stand):
+//   cd test && node harness.js stir3_modes.js        (5.01-exp; основная матрица идёт в режиме «груши без фона, зона 2, обходов как у
+//   Stir 1» — так тест был написан; умолчания страницы (фон включён, зона 0, 40 обходов груш) проверяют разделы cfg, bgdef и laps)
+// Sections (S3_ONLY=matrix,clicks,stopped,toggle,release,cancel,first,count,cfg,thick,error,newknot,resample,auto,loose,force,equiv,lost,bgdef,laps — choose;
+//   S3_KNOTS=trefoil,figure8,rand30 and S3_SETS=1,2,3,12,13,23,123 narrow the matrix; S3_SAMPLE=<steps between reference samples>):
+//   matrix   — every non-empty subset of {1,2,3} on the trefoil, the figure-eight and a random 30-crossing knot: Physics to rest →
+//              a Stir round with that subset → P to rest. Knot type (reference invariant of lab.js + det of the page), reference
+//              clearance against the engine's forbidden distance at samples during the round and against the nominal one at the
+//              end, edge lengths, rest with a sane energy, no force / multipliers left, the three buttons unlit
+//   clicks   — the buttons: a click with nothing running starts a round with that method alone; a click during P is ignored;
+//              a click on #stir1 is Stir 1 alone (stand compatibility); visibility of the buttons through the phases
+//   stopped  — a round started from a P stopped by the user in the middle of the swelling (the buttons are visible there too): the thread
+//              swells on under the drive, the round and the P after it end as usual
+//   toggle   — methods switched on and off in the middle of a round: objects appear / vanish at once, force and multipliers follow
+//              from the next step, the lap count is not restarted
+//   release  — the last lit method released: the round ends normally (P runs, status as after a round), no automatic round
+//   cancel   — Stop during the round: 'S cancelled', nothing lit, no force, then an ordinary P
+//   first    — the first frame after the click (deferred start, as in the browser): toggling, releasing and Stop before the round state exists
+//   count    — a count parameter changed mid-round re-creates that method's objects; other parameters act from the next step
+//   cfg      — guards of the debug parameters (NaN, out of range) through the hook and through the input fields
+//   thick    — Thick. changed during a round with pears
+//   error    — an engine failure during a round with pears and waves: S is taken off whole, buttons unlit and visible
+//   newknot  — a new knot and Clear during a round
+//   resample — the vertices replaced behind the engine during a round (N doubles): no stale arrays, the round goes on
+//   auto     — a det-1 tangle (descending diagram, as in test/unknot.js), P cut short by a step cap so that it stays tangled:
+//              automatic rounds start with the same set of methods; no automatic round after a release or a cancel
+//   loose    — the knot comes loose during the round (early exit): buttons unlit, no force
+//   force    — the force the page gives the engine (pair list, per-vertex reach, rebuilds as the pears move) against a brute-force O(N²) sum of the
+//              specification's formula over ALL pairs, at samples during rounds with pears (several widths, speeds, zone growths, with and without Stir 1);
+//              the stiffness multipliers against a direct evaluation of M^min(1, Σ bells), joint = max(Stir 1, Stir 3)
+//   lost     — the engine backs the external force off to zero (simulated: the step reports extScale 0): the page counts such steps, shows the
+//              marker in the S status and says so in the P note (it does not cure it — see the report)
+//   equiv    — Stir 1+2 with A = 0, Z = 0 gives exactly the standard self-repulsion of Stir 1; with Z = 0 the pear term adds linearly: F(bg=1, A) = F(std) + A·F(bg=0, A=1)
+//   bgdef    — the page defaults: Stir 2 alone runs on the standard self-repulsion (field bg = 1): the force equals the brute-force sum with the
+//              background, the round and the P after it end as usual; with bg = 0 only the pears push
+//   laps     — length of a round: a possibly trivial knot gets SREP.laps laps of the Stir 1 window, s2l laps of the pears and s3l laps of the
+//              waves (the round lasts until every method lit at the start has made its laps); any other knot gets one lap
+(async ()=>{
+  const H=global.__H; window.__noAutoSave=true; window.__noWorkers=true; const env=process.env;
+  const out={tag:window.__buildTag, engine:(typeof PHYS_ENGINE!=='undefined'? PHYS_ENGINE : 'old'), node:process.version}; const checks={};
+  if(out.engine!=='rod') return Object.assign(out, {skipped:'rod engine only'});
+  const path=global.__require('path'); const lab=global.__require(path.join(path.dirname(process.mainModule.filename), 'rodlab', 'lab.js'));
+  const only=(env.S3_ONLY||'matrix,clicks,stopped,toggle,release,cancel,first,count,cfg,thick,error,newknot,resample,auto,loose,force,equiv,lost,bgdef,laps').split(',');
+  const seeded=(seed, fn)=>{ const orig=Math.random; let sd=seed; Math.random=()=>{ sd=(Math.imul(sd,1103515245)+12345)&0x7fffffff; return sd/0x7fffffff; }; try{ return fn(); } finally{ Math.random=orig; } };
+  const flat=vs=>{ const a=new Float64Array(3*vs.length); for(let i=0;i<vs.length;i++){ a[3*i]=vs[i].x; a[3*i+1]=vs[i].y; a[3*i+2]=vs[i].z; } return a; };
+  const per=vs=>{ let t=0; for(let i=0;i<vs.length;i++) t+=vs[i].distanceTo(vs[(i+1)%vs.length]); return t; };
+  const sNom=()=>3*thickCoef*(per(verts)/UNIT_DIV)*_thickFit;                       // запретное расстояние, заданное ползунком (независимо от страницы)
+  const clearNow=()=>+lab.clearance(flat(verts), sNom()).clear.toFixed(6);
+  const runEnd=(bud)=>{ let k=0; while(H.running() && k<bud){ H.step(20); k+=20; } return k; };
+  const status=()=>H.dbg().status, D=()=>window.__stirDbg();
+  const rknot=(n, seed)=>seeded(seed, ()=>{ let t=0; do{ randomKnot(n); }while(isUnknot && t++<30); });
+  const fresh=(prep, ms, thick)=>{ H.el('clear').onclick(); if(H.running()) H.play(); H.setSlider('thick', thick); prep(); H.set({ms}); };
+  const toRest=(prep, ms, thick, seed)=>{ fresh(prep, ms, thick); seeded(seed||7, ()=>H.play()); runEnd(400000); return !H.running(); };
+  const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const lits=()=>D().buttons.map(b=>(b.on && b.pressed==='true')? 1 : (!b.on && b.pressed==='false')? 0 : 9).join('');   // 9 — класс и aria-pressed разошлись
+  const hid=()=>D().buttons.map(b=>b.hidden? 1 : 0).join('');
+  const pageDef=window.__stirCfg();   // умолчания страницы
+  window.__stirCfg({s2b:0, s2z:2, s2l:SREP.laps, s3l:SREP.laps});   // основная матрица: груши без фона (фон — только от Stir 1), зона 2, обходов у всех методов как у Stir 1
+  const cfg0=window.__stirCfg(), srep0=Object.assign({}, SREP), sw0=Object.assign({}, SWAVE);
+  const restore=()=>{ window.__stirCfg(cfg0); Object.assign(SREP, srep0); Object.assign(SWAVE, sw0); window.__stirAutoPending=null; };
+  const forceMax=()=>{ if(!_rodExt) return null; let m=0; for(let i=0;i<_rodExt.length;i++){ const a=Math.abs(_rodExt[i]); if(!(a<=m)) m=a; } return m; };   // NaN поднимается наверх
+  const mulRange=()=>{ if(!_rodMul) return null; let lo=Infinity, hi=-Infinity; for(let i=0;i<_rodMul.length;i++){ const a=_rodMul[i]; if(!(a>=lo)) lo=a; if(!(a<=hi)) hi=a; } return [lo, hi]; };
+  const unknot=(target)=>{   // нисходящая диаграмма на случайной волнистой кривой — заведомо тривиальный узел (как в test/unknot.js)
+    let s=4711; const rnd=()=>{ s=(Math.imul(s,1103515245)+12345)&0x7fffffff; return s/0x7fffffff; };
+    const wig=(K)=>{ const A=[], B=[]; for(let k=1;k<=K;k++){ const w=0.8/Math.pow(k,0.55); A.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); B.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); }
+      const M=900, pts=[]; for(let i=0;i<M;i++){ const t=2*Math.PI*i/M; let x=Math.cos(t), y=Math.sin(t); for(let k=1;k<=K;k++){ x+=A[k-1][0]*Math.cos(k*t+A[k-1][1]); y+=B[k-1][0]*Math.cos(k*t+B[k-1][1]); } pts.push({x,y}); } return pts; };
+    let best=null; for(let K=3;K<=12;K++){ s=4711; raw=fitToCanvas(wig(K), 0.92, true); closedCurve=false; drawing=false; finishCurve(true, true); const nc=crossings.length; if(!best || Math.abs(nc-target)<Math.abs(best.nc-target)) best={K, nc}; }
+    s=4711; raw=fitToCanvas(wig(best.K), 0.92, true); closedCurve=false; drawing=false; finishCurve(true, false);
+    for(const c of crossings){ c.over=(c.sA<c.sB)? 'A':'B'; c.pending=false; } updateCrossInfo(); updateKnotType(); return {K:best.K, nc:crossings.length, det:knotDet, isUnknot}; };
+
+  // один раунд из покоя: набор назначается люком, шаги по одному, эталонные замеры каждые SAMP шагов; потом P до покоя
+  function round(setArr, opt){ opt=opt||{};
+    const has=k=>setArr.indexOf(k)>=0, C=window.__stirCfg(), SAMP=+(env.S3_SAMPLE||(N>400? 400 : 200));
+    const x0=flat(verts), inv0=lab.knotInvariant(x0), len0=per(verts), r={set:setArr.join('+'), N, det:knotDet, E0:+normE().toFixed(4)};
+    r.before={hid:hid(), lit:lits()};
+    const t0=Date.now(); window.__stirSet(setArr); const armed=window.__stirSet(); const ret=window.__knotStir(1);
+    const d1=D(); r.start={armed, lit:d1.lit, btn:lits(), hid:hid(), w1:d1.sw? d1.sw.w1.length : -1, pears:d1.sw? d1.sw.pears.length : -1, w3:d1.sw? d1.sw.w3.length : -1, ext:d1.ext, mul:d1.mul, vg:d1.sw? d1.sw.vg : null, maxSteps:d1.sw? d1.sw.maxSteps : null, status:status().slice(0,140)};
+    const vgExp=Math.min(has(1)? SWAVE.speed : Infinity, has(2)? C.s2v : Infinity, has(3)? C.s3v : Infinity), lapsExp=(_stir && _stir.det===1)? SREP.laps : 1;
+    let k=1, Emax=0, clearMin=Infinity, edgeMax=0, invBad=0, fBad=0, mBad=0, drvBad=0, fMax=0, mHi=0, samples=0, litBad=0;
+    const sample=()=>{ const x=flat(verts); const c=lab.clearance(x, _rod.sEff).clear; if(c<clearMin) clearMin=c; const e=lab.edgeStats(x).maxRelErr; if(e>edgeMax) edgeMax=e;
+      const inv=lab.knotInvariant(x); if(!inv.ok || !lab.sameKnotInvariant(inv0, inv)) invBad++; samples++; };
+    while(_stir){ window.__knotStir(1); k++;
+      if(_stir){ if(_ePrev>Emax) Emax=_ePrev;
+        if(_rodInfo && !!_rodInfo.driven!==(has(1)||has(2))) drvBad++;              // ведомая фаза ядра — ровно когда есть сила (Stir 1 или Stir 2)
+        const f=forceMax(); if(f!==null){ if(!(f>=0 && f<Infinity)) fBad++; else if(f>fMax) fMax=f; } if((f!==null)!==(has(1)||has(2))) fBad++;
+        const mr=mulRange(); if(mr){ if(!(mr[0]>=1 && mr[1]<=1e6)) mBad++; if(mr[1]>mHi) mHi=mr[1]; } if((mr!==null)!==(has(1)||has(3))) mBad++;
+        if(k%50===0 && (lits()!==[1,2,3].map(q=>has(q)?1:0).join('') || hid()!=='000')) litBad++;
+        if(k%SAMP===0) sample(); } }
+    const sw=_dbgStir && _dbgStir.sw, dE=D();
+    r.S={steps:sw&&sw.steps, laps:sw&&sw.laps, loose:sw&&sw.loose, stalled:sw&&sw.stalled, rej:sw&&sw.rej, extLow:sw&&sw.extLow, extZero:sw&&sw.extZero, extMin:sw&&sw.extMin, on:sw&&sw.on, methods:sw&&sw.methods, litEnd:sw&&sw.lit, pairs:sw&&sw.pairs, builds:sw&&sw.builds, ms:Date.now()-t0,
+      Emax:+Emax.toFixed(2), ES:+normE().toFixed(4), clearMin:+clearMin.toFixed(6), edgeMax:+edgeMax.toExponential(2), samples, invBad, fBad, mBad, drvBad, litBad, fMax:+fMax.toExponential(2), mulMax:+mHi.toFixed(1)};
+    r.afterS={running:H.running(), ext:dE.ext, mul:dE.mul, lit:dE.lit, last:dE.last, btn:lits(), hid:hid(), sw:dE.sw===null, rodExt:_rodExt===null, rodMul:_rodMul===null, stiffMul:window.__knotRod().stiffMul};
+    H.step(1); r.afterS.driven=!!(_rodInfo && _rodInfo.driven); const t1=Date.now(); const pk=runEnd(400000);
+    const x1=flat(verts), inv1=lab.knotInvariant(x1), es1=lab.edgeStats(x1), kr=window.__knotRod();
+    r.P={steps:stepCounter, ms:Date.now()-t1, running:H.running(), E1:+normE().toFixed(4), reason:kr.endReason, det3d:_detRobust(3), invOk:!!inv1.ok && lab.sameKnotInvariant(inv0, inv1), clear:clearNow(), edge:+es1.maxRelErr.toExponential(2), lenRel:+Math.abs(per(verts)/len0-1).toExponential(2),
+      btn:lits(), hid:hid(), ext:_rodExt===null && _rodMul===null && !kr.stiffMul && !(kr.info && kr.info.driven), status:status().slice(0,190)};
+    const litStr=[1,2,3].map(q=>has(q)?1:0).join('');
+    r.okStart=ret.started!==false && eq(armed, setArr) && eq(r.start.lit, setArr) && r.start.btn===litStr && r.start.hid==='000' && r.start.w1===(has(1)? 1 : 0) && r.start.pears===(has(2)? C.s2n : 0) && r.start.w3===(has(3)? C.s3n : 0) &&
+      r.start.ext===(has(1)||has(2)) && r.start.mul===(has(1)||has(3)) && Math.abs(r.start.vg-vgExp)<1e-12 && r.start.maxSteps===Math.round(lapsExp*r.N/vgExp)+1 && r.start.status.indexOf('S (Stir '+setArr.join('+')+': ')===0;
+    r.okRound=!!sw && eq(sw.methods, setArr) && eq(sw.lit, setArr) && sw.steps>0 && sw.steps<=r.start.maxSteps && r.S.invBad===0 && r.S.fBad===0 && r.S.mBad===0 && r.S.drvBad===0 && r.S.litBad===0 && (r.S.samples===0 || (r.S.clearMin>=0.999 && edgeMax<1e-4));
+    r.okAfter=r.afterS.running && !r.afterS.ext && !r.afterS.mul && r.afterS.rodExt && r.afterS.rodMul && !r.afterS.stiffMul && !r.afterS.driven && r.afterS.lit.length===0 && eq(r.afterS.last, setArr) && r.afterS.btn==='000' && r.afterS.hid==='111' && r.afterS.sw;
+    r.okRest=!r.P.running && /^P done \(round \d+ after S\)/.test(r.P.status) && r.P.status.indexOf('(Stir '+setArr.join('+')+')')>0 && r.P.reason==='equilibrium' && r.P.det3d===r.det && r.P.invOk && r.P.clear>=0.999 && es1.maxRelErr<1e-4 && r.P.lenRel<1e-6 &&
+      isFinite(r.P.E1) && r.P.E1>=(r.det===1? 0.999 : 4-1e-6) && r.P.E1<=2*r.E0+1 && r.P.btn==='000' && r.P.hid==='000' && r.P.ext;
+    r.ok=r.okStart && r.okRound && r.okAfter && r.okRest; return r; }
+
+  const KN={ trefoil:{prep:()=>H.clickPreset('trefoil'), thick:5}, figure8:{prep:()=>H.clickPreset('figure8'), thick:5}, rand30:{prep:()=>rknot(30, 4343), thick:3} };
+
+  if(only.includes('matrix')){ out.matrix={}; const sets=(env.S3_SETS||'1,2,3,12,13,23,123').split(',').map(s=>s.split('').map(Number)); let all=true;
+    for(const kn of (env.S3_KNOTS||'trefoil,figure8,rand30').split(',')){ const d=KN[kn]; if(!d) continue; out.matrix[kn]={};
+      for(const set of sets){ const t0=Date.now(); const rested=toRest(d.prep, 1, d.thick, 100+set.reduce((a,b)=>a*4+b,0)); const r=seeded(1000+set.reduce((a,b)=>a*4+b,0), ()=>round(set)); r.rested=rested; r.msAll=Date.now()-t0; if(!rested) r.ok=false;
+        out.matrix[kn][set.join('')]=r; if(!r.ok) all=false; console.error(kn, set.join('+'), r.ok? 'ok' : 'FAIL', JSON.stringify({N:r.N, E0:r.E0, S:r.S, P:r.P, okStart:r.okStart, okRound:r.okRound, okAfter:r.okAfter, okRest:r.okRest}).slice(0,900)); } }
+    out.matrixForce={cases:0, extLowCases:0, extZeroCases:0, extMinAll:1, rejMax:0}; for(const kn in out.matrix) for(const k in out.matrix[kn]){ const S=out.matrix[kn][k].S, m=out.matrixForce; m.cases++; if(S.extLow>0) m.extLowCases++; if(S.extZero>0) m.extZeroCases++; if(S.extMin<m.extMinAll) m.extMinAll=S.extMin; if(S.rej>m.rejMax) m.rejMax=S.rej; }   // справочно: убавляло ли ядро силу в раундах матрицы
+    checks.matrix=all; }
+
+  if(only.includes('clicks')){ const c={}; fresh(KN.trefoil.prep, 1, 5); c.built={hid:hid(), lit:lits()};
+    H.el('stir2').onclick(); c.noPhysicsYet={stir:!!_stir, running:H.running(), lit:lits(), status:status().slice(0,60)};   // узел построен, физика ещё не шла: кнопки скрыты, а нажатие (программное) запускает раунд от лифта — как и прежняя кнопка
+    if(_stir){ H.play(); } if(H.running()) H.play();
+    fresh(KN.trefoil.prep, 1, 5); seeded(3, ()=>H.play()); H.step(5); c.duringP={hid:hid(), lit:lits()}; const st0=stepCounter; H.el('stir2').onclick(); H.el('stir3').onclick(); H.el('stir1').onclick();
+    c.clickDuringP={stir:!!_stir, running:H.running(), lit:lits(), armed:D().armed, stepKept:stepCounter===st0}; runEnd(100000); c.afterP={hid:hid(), lit:lits(), status:status().slice(0,40)};
+    seeded(31, ()=>H.el('stir3').onclick()); c.click3={stir:!!_stir, mode:_stir&&_stir.mode, lit:D().lit, btn:lits(), hid:hid(), w3:D().sw? D().sw.w3.length : -1, w1:D().sw? D().sw.w1.length : -1, ext:D().ext, mul:D().mul, play:H.el('play').textContent, status:status().slice(0,80)};
+    while(_stir) window.__knotStir(50); c.round3={methods:_dbgStir.sw.methods, steps:_dbgStir.sw.steps, hid:hid(), lit:lits()}; runEnd(100000); c.end3={status:status().slice(0,160), hid:hid(), lit:lits(), det:_detRobust(3)};
+    seeded(32, ()=>H.el('stir1').onclick()); c.click1={lit:D().lit, btn:lits(), w1:D().sw? D().sw.w1.length : -1, pears:D().sw? D().sw.pears.length : -1, w3:D().sw? D().sw.w3.length : -1, round:_spRound}; while(_stir) window.__knotStir(50); runEnd(100000);
+    c.end1={status:status().slice(0,170), methods:_dbgStir.sw.methods, steps:_dbgStir.sw.steps, expect:Math.round(N/SWAVE.speed)+1};
+    out.clicks=c;
+    checks.clicks=c.built.hid==='111' && c.built.lit==='000' && c.duringP.hid==='111' && !c.clickDuringP.stir && c.clickDuringP.running && c.clickDuringP.lit==='000' && c.clickDuringP.armed.length===0 && c.clickDuringP.stepKept && c.afterP.hid==='000' && c.afterP.lit==='000' && /^P done/.test(c.afterP.status) &&
+      c.click3.stir && eq(c.click3.lit,[3]) && c.click3.btn==='001' && c.click3.hid==='000' && c.click3.w3===cfg0.s3n && c.click3.w1===0 && !c.click3.ext && c.click3.mul && c.click3.play==='Stop' && /^S \(Stir 3: 3 stiff waves ×10000\) · round 1/.test(c.click3.status) &&
+      eq(c.round3.methods,[3]) && c.round3.hid==='111' && c.round3.lit==='000' && /^P done \(round 1 after S\).*S: stiff waves ×3 \(Stir 3\) done \(\d+ steps\)/.test(c.end3.status) && c.end3.hid==='000' && c.end3.det===3 &&
+      eq(c.click1.lit,[1]) && c.click1.btn==='100' && c.click1.w1===1 && c.click1.pears===0 && c.click1.w3===0 && c.click1.round===2 && eq(c.end1.methods,[1]) && c.end1.steps<=c.end1.expect && /^P done \(round 2 after S\).*S: stiff waves ×1 \+ self-repulsion \(Stir 1\) done/.test(c.end1.status); }
+
+  if(only.includes('stopped')){ const s={}; fresh(()=>rknot(12, 4242), 1, 6); seeded(12, ()=>H.play()); H.step(3); s.mid={infl:+_inflate.toFixed(4), running:H.running(), hid:hid()}; H.play();   // Stop посреди набухания
+    const inv0=lab.knotInvariant(flat(verts)); s.stoppedAt={running:H.running(), play:H.el('play').textContent, hid:hid(), lit:lits(), status:status().slice(0,60)};
+    seeded(13, ()=>{ H.el('stir2').onclick(); s.start={stir:!!_stir, lit:D().lit, btn:lits(), hid:hid(), infl:+_inflate.toFixed(4), round:D().round}; H.el('stir1').onclick();
+      let k=0, cmin=Infinity, inflMin=1, inflEnd=0; while(_stir){ window.__knotStir(1); k++; if(_stir){ if(_inflate<inflMin) inflMin=_inflate; inflEnd=_inflate; if(k%200===0){ const c=lab.clearance(flat(verts), _rod.sEff).clear; if(c<cmin) cmin=c; } } } s.S={steps:k, clearMin:+cmin.toFixed(6), inflMin:+inflMin.toFixed(4), inflEnd:+inflEnd.toFixed(4), methods:_dbgStir.sw.methods, rej:_dbgStir.sw.rej}; });
+    runEnd(200000); const inv1=lab.knotInvariant(flat(verts)); s.end={status:status().slice(0,200), det:[knotDet, _detRobust(3)], invOk:inv1.ok && lab.sameKnotInvariant(inv0, inv1), clear:clearNow(), thickFit:+_thickFit.toFixed(4), reason:window.__knotRod().endReason, lit:lits(), hid:hid()};
+    out.stopped=s;
+    checks.stopped=s.mid.infl<1 && s.mid.running && s.mid.hid==='111' && !s.stoppedAt.running && s.stoppedAt.play==='Resume' && s.stoppedAt.hid==='000' && s.stoppedAt.lit==='000' && s.start.stir && eq(s.start.lit,[2]) && s.start.btn==='010' && s.start.hid==='000' && s.start.round===1 &&
+      eq(s.S.methods,[1,2]) && s.S.clearMin>=0.999 && /^P done \(round 1 after S\)/.test(s.end.status) && /\(Stir 1\+2\) done/.test(s.end.status) && s.end.det[0]===s.end.det[1] && s.end.invOk && s.end.clear>=0.999 && s.end.lit==='000' && s.end.hid==='000'; }
+
+  if(only.includes('toggle')){ const t={}; toRest(KN.trefoil.prep, 1, 5, 21); const inv0=lab.knotInvariant(flat(verts)); const E0=normE();
+    seeded(41, ()=>{ H.el('stir1').onclick(); const ms0=D().sw.maxSteps, tr0=D().sw.travel; window.__knotStir(150);
+      t.a={lit:D().lit, w1:D().sw.w1.length, pears:D().sw.pears.length, ext:D().ext, mul:D().mul, kind:D().kind, driven:!!_rodInfo.driven};
+      H.el('stir2').onclick(); const p1=D().sw.pears.map(q=>q.c); t.b={lit:D().lit, btn:lits(), pears:p1.length, kind:D().kind, ext:D().ext, fMaxNow:forceMax(), status:status().slice(0,90)}; window.__knotStir(1); t.b.driven=!!_rodInfo.driven; t.b.pairs=D().pairs; window.__knotStir(150);
+      H.el('stir1').onclick(); t.c={lit:D().lit, btn:lits(), w1:D().sw.w1.length, mul:D().mul, rodMul:_rodMul===null, stiff:window.__knotRod().stiffMul, kind:D().kind, ext:D().ext}; window.__knotStir(150);
+      H.el('stir3').onclick(); const w3a=D().sw.w3.map(q=>q.c); t.d={lit:D().lit, btn:lits(), w3:w3a.length, mul:D().mul, mulRange:mulRange(), dirs:D().sw.w3.map(q=>q.dir)}; window.__knotStir(150);
+      H.el('stir2').onclick(); t.e={lit:D().lit, btn:lits(), pears:D().sw.pears.length, ext:D().ext, rodExt:_rodExt===null, kind:D().kind}; window.__knotStir(1); t.e.driven=!!_rodInfo.driven; window.__knotStir(150);
+      H.el('stir2').onclick(); const p2=D().sw.pears.map(q=>q.c); t.f={lit:D().lit, pears:p2.length, freshStarts:!eq(p1,p2), ext:D().ext}; window.__knotStir(1); t.f.driven=!!_rodInfo.driven;
+      H.el('stir3').onclick(); H.el('stir3').onclick(); const w3b=D().sw.w3.map(q=>q.c); t.g={lit:D().lit, w3:w3b.length, freshStarts:!eq(w3a,w3b)};
+      t.count={maxSteps0:ms0, maxSteps:D().sw.maxSteps, travel0:tr0, travel:D().sw.travel, i:D().sw.i, gone:+D().sw.gone.toFixed(6), vg:D().sw.vg, set0:D().sw.set0, used:D().sw.used};
+      let cmin=Infinity, k=0; while(_stir){ window.__knotStir(1); k++; if(_stir && k%200===0){ const c=lab.clearance(flat(verts), _rod.sEff).clear; if(c<cmin) cmin=c; } } t.clearMin=isFinite(cmin)? +cmin.toFixed(6) : null; });
+    const sw=_dbgStir.sw; t.sum={steps:sw.steps, methods:sw.methods, lit:sw.lit, on:sw.on, rej:sw.rej, set0:sw.set0}; runEnd(100000); const inv1=lab.knotInvariant(flat(verts));
+    t.end={status:status().slice(0,190), E:[+E0.toFixed(4), +normE().toFixed(4)], det:_detRobust(3), invOk:inv1.ok && lab.sameKnotInvariant(inv0, inv1), clear:clearNow(), btn:lits(), reason:window.__knotRod().endReason};
+    out.toggle=t;
+    checks.toggle=eq(t.a.lit,[1]) && t.a.w1===1 && t.a.pears===0 && t.a.ext && t.a.mul && t.a.kind===1 && t.a.driven &&
+      eq(t.b.lit,[1,2]) && t.b.btn==='110' && t.b.pears===cfg0.s2n && t.b.kind===3 && t.b.ext && t.b.fMaxNow>0 && isFinite(t.b.fMaxNow) && t.b.driven && /^S \(Stir 1\+2: /.test(t.b.status) &&
+      eq(t.c.lit,[2]) && t.c.btn==='010' && t.c.w1===0 && !t.c.mul && t.c.rodMul && !t.c.stiff && t.c.kind===2 && t.c.ext &&
+      eq(t.d.lit,[2,3]) && t.d.btn==='011' && t.d.w3===cfg0.s3n && t.d.mul && t.d.mulRange[0]>=1 && t.d.mulRange[1]<=cfg0.s3a*(1+1e-9) && t.d.mulRange[1]>0.5*cfg0.s3a && t.d.dirs.every(q=>q===1||q===-1) &&
+      eq(t.e.lit,[3]) && t.e.btn==='001' && t.e.pears===0 && !t.e.ext && t.e.rodExt && t.e.kind===0 && !t.e.driven &&
+      eq(t.f.lit,[2,3]) && t.f.pears===cfg0.s2n && t.f.freshStarts && t.f.ext && t.f.driven && eq(t.g.lit,[2,3]) && t.g.w3===cfg0.s3n && t.g.freshStarts &&
+      t.count.maxSteps===t.count.maxSteps0 && t.count.travel===t.count.travel0 && Math.abs(t.count.gone-t.count.i*t.count.vg)<1e-6 && t.count.vg===SWAVE.speed && eq(t.count.set0,[1]) && eq(t.count.used,[1,2,3]) &&
+      t.sum.steps<=t.count.maxSteps0 && eq(t.sum.methods,[1,2,3]) && eq(t.sum.lit,[2,3]) && eq(t.sum.set0,[1]) && t.sum.on[0]===301 && t.sum.on[1]>0 && t.sum.on[2]>0 && (t.clearMin===null || t.clearMin>=0.999) &&
+      /^P done \(round 1 after S\).*\(Stir 1\+2\+3\) done/.test(t.end.status) && t.end.det===3 && t.end.invOk && t.end.clear>=0.999 && t.end.btn==='000' && t.end.reason==='equilibrium'; }
+
+  if(only.includes('release')){ const r={}; toRest(KN.figure8.prep, 1, 5, 22); const E0=normE();
+    seeded(42, ()=>{ H.el('stir2').onclick(); window.__knotStir(120); r.mid={lit:D().lit, ext:D().ext, running:H.running()}; H.el('stir2').onclick(); });   // отпущен последний зажжённый метод
+    r.after={stir:!!_stir, sw:D().sw===null, running:H.running(), lit:lits(), hid:hid(), ext:D().ext, mul:D().mul, noAuto:D().noAuto, round:D().round, last:D().last, sum:_dbgStir && _dbgStir.sw? {steps:_dbgStir.sw.steps, methods:_dbgStir.sw.methods, lit:_dbgStir.sw.lit, released:_dbgStir.sw.released} : null, status:runStatus().slice(0,60)};
+    H.step(1); r.after.driven=!!(_rodInfo && _rodInfo.driven); runEnd(100000);
+    r.end={status:status().slice(0,170), E:[+E0.toFixed(4), +normE().toFixed(4)], det:_detRobust(3), clear:clearNow(), hid:hid(), lit:lits(), pending:!!window.__stirAutoPending};
+    window.__stirSet([1,3]); window.__knotStir(60); const mid2={lit:D().lit}; window.__stirSet([]);   // то же люком: [] — отпустить все
+    r.hook={mid:mid2.lit, stir:!!_stir, running:H.running(), noAuto:D().noAuto, methods:_dbgStir.sw.methods, steps:_dbgStir.sw.steps, ext:D().ext, mul:D().mul}; runEnd(100000); r.hook.status=status().slice(0,170); r.hook.det=_detRobust(3);
+    out.release=r;
+    checks.release=eq(r.mid.lit,[2]) && r.mid.ext && !r.after.stir && r.after.sw && r.after.running && r.after.lit==='000' && r.after.hid==='111' && !r.after.ext && !r.after.mul && r.after.noAuto && r.after.round===1 && r.after.last.length===0 && !r.after.driven &&
+      r.after.sum && r.after.sum.steps===120 && eq(r.after.sum.methods,[2]) && r.after.sum.lit.length===0 && r.after.sum.released && /^P \(Physics\) · round 1 after S/.test(r.after.status) &&
+      /^P done \(round 1 after S\).*S: pears ×4 \(Stir 2\) done \(120 steps\)/.test(r.end.status) && r.end.det===5 && r.end.clear>=0.999 && r.end.hid==='000' && r.end.lit==='000' && !r.end.pending &&
+      eq(r.hook.mid,[1,3]) && !r.hook.stir && r.hook.running && r.hook.noAuto && eq(r.hook.methods,[1,3]) && r.hook.steps===60 && !r.hook.ext && !r.hook.mul && /^P done \(round 2 after S\).*\(Stir 1\+3\) done \(60 steps\)/.test(r.hook.status) && r.hook.det===5; }
+
+  if(only.includes('cancel')){ const c={}; toRest(KN.trefoil.prep, 1, 5, 23); const E0=normE();
+    seeded(43, ()=>{ window.__stirSet([1,2,3]); window.__knotStir(90); }); c.mid={lit:D().lit, btn:lits(), ext:D().ext, mul:D().mul, running:H.running(), round:D().round};
+    H.play();   // Play/Stop во время раунда — отмена
+    c.after={stir:!!_stir, sw:D().sw===null, running:H.running(), lit:lits(), hid:hid(), ext:D().ext, mul:D().mul, rodExt:_rodExt===null, rodMul:_rodMul===null, stiff:window.__knotRod().stiffMul, noAuto:D().noAuto, round:D().round, armed:D().armed, play:H.el('play').textContent, status:status()};
+    H.play(); c.started=H.running(); H.step(1); c.driven=!!(_rodInfo && _rodInfo.driven); runEnd(100000); c.end={status:status().slice(0,90), E:[+E0.toFixed(4), +normE().toFixed(4)], det:_detRobust(3), clear:clearNow(), lit:lits(), hid:hid()};
+    out.cancel=c;
+    checks.cancel=eq(c.mid.lit,[1,2,3]) && c.mid.btn==='111' && c.mid.ext && c.mid.mul && c.mid.running && c.mid.round===1 && !c.after.stir && c.after.sw && !c.after.running && c.after.lit==='000' && c.after.hid==='000' && !c.after.ext && !c.after.mul && c.after.rodExt && c.after.rodMul && !c.after.stiff &&
+      c.after.noAuto && c.after.round===0 && c.after.armed.length===0 && c.after.play==='Physics' && c.after.status==='S cancelled · Physics runs P from this shape' && c.started && !c.driven && /^P done/.test(c.end.status) && !/after S/.test(c.end.status) && c.end.det===3 && c.end.clear>=0.999 && c.end.lit==='000' && c.end.hid==='000'; }
+
+  if(only.includes('first')){ const f={}; toRest(KN.trefoil.prep, 1, 5, 24);
+    window.__noWorkers=false;   // как в браузере: старт раунда отложен на кадр (таймер 250 мс), состояния раунда ещё нет
+    seeded(44, ()=>{ H.el('stir1').onclick(); f.a={mode:_stir&&_stir.mode, pending:!!_stirPending, sw:D().sw===null, lit:D().lit, btn:lits(), hid:hid(), status:status()};
+      H.el('stir2').onclick(); f.b={lit:D().lit, btn:lits(), sw:D().sw===null, status:status()};
+      H.el('stir1').onclick(); f.c={lit:D().lit, btn:lits(), mode:_stir&&_stir.mode, status:status()};
+      window.__knotStir(1); f.d={mode:_stir&&_stir.mode, set0:D().sw.set0, w1:D().sw.w1.length, pears:D().sw.pears.length, vg:D().sw.vg, lit:D().lit, mul:D().mul, ext:D().ext}; });
+    H.play(); f.cancelMid=status();   // отмена идущего раунда, дальше — первый кадр и Stop в нём
+    seeded(45, ()=>H.el('stir3').onclick()); f.e={mode:_stir&&_stir.mode, lit:D().lit, round:D().round}; H.play(); f.stop={stir:!!_stir, pending:!!_stirPending, lit:lits(), hid:hid(), round:D().round, noAuto:D().noAuto, status:status()};
+    seeded(46, ()=>{ H.el('stir3').onclick(); H.el('stir3').onclick(); });   // последний метод отпущен ещё до старта: раунд создаётся и тут же кончается обычным путём
+    f.rel={stir:!!_stir, pending:!!_stirPending, running:H.running(), lit:lits(), noAuto:D().noAuto, round:D().round, steps:_dbgStir.sw? _dbgStir.sw.steps : null, methods:_dbgStir.sw? _dbgStir.sw.methods : null, ext:D().ext, mul:D().mul}; runEnd(100000); f.rel.status=status().slice(0,170); f.rel.det=_detRobust(3);
+    window.__noWorkers=true; out.first=f;
+    checks.first=f.a.mode==='remap?' && f.a.pending && f.a.sw && eq(f.a.lit,[1]) && f.a.btn==='100' && f.a.hid==='000' && f.a.status==='S (Stir 1) · starting…' && eq(f.b.lit,[1,2]) && f.b.btn==='110' && f.b.sw && f.b.status==='S (Stir 1+2) · starting…' &&
+      eq(f.c.lit,[2]) && f.c.btn==='010' && f.c.mode==='remap?' && f.c.status==='S (Stir 2) · starting…' && f.d.mode==='swave' && eq(f.d.set0,[2]) && f.d.w1===0 && f.d.pears===cfg0.s2n && f.d.vg===cfg0.s2v && eq(f.d.lit,[2]) && !f.d.mul && f.d.ext &&
+      /^S cancelled/.test(f.cancelMid) && f.e.mode==='remap?' && eq(f.e.lit,[3]) && f.e.round===1 && !f.stop.stir && !f.stop.pending && f.stop.lit==='000' && f.stop.hid==='000' && f.stop.round===0 && f.stop.noAuto && /^S cancelled/.test(f.stop.status) &&
+      !f.rel.stir && !f.rel.pending && f.rel.running && f.rel.lit==='000' && f.rel.noAuto && f.rel.round===1 && f.rel.steps===0 && f.rel.methods.length===0 && !f.rel.ext && !f.rel.mul && /^P done \(round 1 after S\).*S: no method was lit, done \(0 steps\)/.test(f.rel.status) && f.rel.det===3; }
+
+  if(only.includes('count')){ const c={}; toRest(KN.trefoil.prep, 1, 5, 25);
+    seeded(47, ()=>{ window.__stirSet([2,3]); window.__knotStir(100); const p0=D().sw.pears.map(q=>q.c), w0=D().sw.w3.map(q=>q.c);
+      window.__stirCfg({s2n:7}); const p1=D().sw.pears.map(q=>q.c); c.pears={n0:p0.length, n1:p1.length, fresh:!eq(p0.slice(0,4), p1.slice(0,4)), w3same:eq(w0, D().sw.w3.map(q=>q.c)), status:status().slice(0,60)};
+      window.__knotStir(40); const el=H.el('s3n'); el.value='1'; el.oninput();   // поле ввода: то же, что люк
+      c.waves={n1:D().sw.w3.length, cfg:window.__stirCfg().s3n, status:status().slice(0,70)}; window.__knotStir(40);
+      const mrA=mulRange(); window.__stirCfg({s3a:500}); const mrB=mulRange(); c.amp={before:mrA, after:mrB};                                 // амплитуда — со следующего шага (множители пересчитаны сразу)
+      const hi=()=>{ let k=0; for(let i=0;i<_rodMul.length;i++) if(_rodMul[i]>Math.sqrt(window.__stirCfg().s3a)) k++; return k; };   // стыков с множителем выше √M: ширина зоны на полувысоте показателя
+      const wA=hi(); window.__stirCfg({s3w:0.2}); const wB=hi(); c.width={before:wA, after:wB, N};
+      const q0=D().sw.w3[0].c, d0=D().sw.w3[0].dir; window.__stirCfg({s3v:1.5}); window.__knotStir(1); const q1=D().sw.w3[0].c; c.speed={step:+((((q1-q0)*d0)%N+N)%N).toFixed(6)};
+      const f0=forceMax(); window.__stirCfg({s2a:0, s2z:0}); const f1=forceMax(); window.__stirCfg({s2a:10}); const f10=forceMax(); window.__stirCfg({s2a:200}); const f2=forceMax(); window.__stirCfg({s2z:4}); c.force={a10z2:f0, a0z0:f1, a10z0:f10, a200z0:f2, a200z4:forceMax(), pairsZ4:D().pairs}; window.__stirCfg({s2z:0}); c.force.pairsZ0=D().pairs; window.__knotStir(1);   // без фона сила груш линейна по амплитуде: A = 200 против A = 10 — ровно в 20 раз
+      const pp0=D().sw.pears[0].c, pd0=D().sw.pears[0].dir; window.__stirCfg({s2v:0.5}); window.__knotStir(1); c.pspeed={step:+((((D().sw.pears[0].c-pp0)*pd0)%N+N)%N).toFixed(6)};
+      c.lapCount={vg:D().sw.vg, maxSteps:D().sw.maxSteps}; let k=0; while(_stir && k<60000){ window.__knotStir(50); k+=50; } });
+    c.sum={steps:_dbgStir.sw.steps, cfg:_dbgStir.sw.cfg, rej:_dbgStir.sw.rej}; runEnd(100000); c.end={status:status().slice(0,170), det:_detRobust(3), clear:clearNow(), reason:window.__knotRod().endReason}; restore(); out.count=c;
+    checks.count=c.pears.n0===4 && c.pears.n1===7 && c.pears.fresh && c.pears.w3same && /7 pears/.test(c.pears.status) && c.waves.n1===1 && c.waves.cfg===1 && /1 stiff wave ×10000/.test(c.waves.status) &&
+      c.amp.before[1]>5000 && c.amp.after[1]<=500*(1+1e-9) && c.amp.after[1]>250 && c.width.after>2.5*c.width.before && Math.abs(c.speed.step-1.5)<1e-9 && Math.abs(c.pspeed.step-0.5)<1e-9 &&
+      c.force.a10z2>0 && c.force.a0z0===0 && c.force.a10z0>0 && Math.abs(c.force.a200z0/c.force.a10z0-20)<1e-9 && isFinite(c.force.a200z4) && c.force.a200z4>0 && c.force.pairsZ4>c.force.pairsZ0 && c.lapCount.vg===0.1 && c.sum.steps<=c.lapCount.maxSteps && c.sum.cfg.s2n===7 && c.sum.cfg.s3n===1 &&
+      /^P done \(round 1 after S\).*S: pears ×7 \+ stiff waves ×1 \(Stir 2\+3\)/.test(c.end.status) && c.end.det===3 && c.end.clear>=0.999 && c.end.reason==='equilibrium'; }
+
+  if(only.includes('cfg')){ const g={}; restore(); g.def=window.__stirCfg();
+    g.bad=window.__stirCfg({s2n:NaN, s2a:-5, s2z:99, s2w:'abc', s2v:0, s3n:1000, s3a:1e9, s3w:null, s3v:Infinity, bogus:5});
+    g.frac=window.__stirCfg({s2n:5.6, s3n:'2'}); g.objs=[window.__stirCfg().bogus===undefined];
+    const fld=(id, txt, ev)=>{ const el=H.el(id); el.value=txt; if(ev==='input') el.oninput(); else el.onchange(); return [window.__stirCfg()[id], el.value]; };
+    restore(); g.fields={typed:fld('s2w','0.1','input'), typedEmpty:fld('s2w','','input'), changedBig:fld('s2w','7','change'), changedNeg:fld('s3a','-3','change'), changedTxt:fld('s3v','fast','change'), intRound:fld('s3n','2.4','change')};
+    g.shown=['s2n','s2a','s2z','s2w','s2v','s3n','s3a','s3w','s3v'].map(id=>H.el(id).value); restore(); g.afterRestore=window.__stirCfg(); g.title=String(H.el('s2z').title||'').slice(0,40); g.minmax=[H.el('s3a').min, H.el('s3a').max, H.el('s2n').step, H.el('s2w').step];
+    out.cfg=g;
+    g.page=pageDef; g.guard=window.__stirCfg({s2b:7, s2l:0, s3l:1e9}); restore();
+    checks.cfg=eq(g.page,{s2n:4,s2a:10,s2z:0,s2w:0.05,s2v:0.25,s3n:3,s3a:10000,s3w:0.04,s3v:0.1,s2b:1,s2l:40,s3l:6}) && g.guard.s2b===1 && g.guard.s2l===1 && g.guard.s3l===200 &&
+      eq(g.def,{s2n:4,s2a:10,s2z:2,s2w:0.05,s2v:0.25,s3n:3,s3a:10000,s3w:0.04,s3v:0.1,s2b:0,s2l:6,s3l:6}) && eq(g.bad,{s2n:4,s2a:0,s2z:8,s2w:0.05,s2v:0.01,s3n:16,s3a:1e6,s3w:0.04,s3v:0.1,s2b:0,s2l:6,s3l:6}) && g.frac.s2n===6 && g.frac.s3n===2 && g.objs[0] &&
+      eq(g.fields.typed,[0.1,'0.1']) && eq(g.fields.typedEmpty,[0.1,'']) && eq(g.fields.changedBig,[0.5,'0.5']) && eq(g.fields.changedNeg,[1,'1']) && eq(g.fields.changedTxt,[0.1,'0.1']) && eq(g.fields.intRound,[2,'2']) &&
+      eq(g.afterRestore, g.def) && /^Stir 2: zone growth Z/.test(g.title) && eq(g.minmax,['1','1000000','1','any']); }
+
+  if(only.includes('thick')){ const t={}; toRest(KN.trefoil.prep, 1, 4, 26);
+    seeded(48, ()=>{ window.__stirSet([1,2]); window.__knotStir(150); const s0=_rod.sTarget, b0=D().builds; H.setSlider('thick', 7); if(window.__physFlush) window.__physFlush();
+      t.live={ratio:+(_rod.sTarget/s0).toFixed(4), stir:!!_stir, running:H.running(), rc:D().rc}; window.__knotStir(1); t.live.rebuilt=D().builds>b0; t.live.rcAfter=D().rc>0;
+      let cmin=Infinity, k=0; while(_stir){ window.__knotStir(1); k++; if(_stir && k%200===0){ const c=lab.clearance(flat(verts), _rod.sEff).clear; if(c<cmin) cmin=c; } } t.clearMin=+cmin.toFixed(6); });
+    runEnd(200000); t.end={status:status().slice(0,200), det:_detRobust(3), clear:clearNow(), thickFit:+_thickFit.toFixed(4), reason:window.__knotRod().endReason}; if(_physChgT) physChgCancel(); H.setSlider('thick', 5); out.thick=t;
+    checks.thick=Math.abs(t.live.ratio-7/4)<1e-9 && t.live.stir && t.live.running && t.live.rc===0 && t.live.rebuilt && t.live.rcAfter && t.clearMin>=0.999 && /^P done \(round 1 after S\)/.test(t.end.status) && t.end.det===3 && t.end.clear>=0.999; }
+
+  if(only.includes('error')){ const e={}; toRest(KN.trefoil.prep, 1, 5, 27);
+    seeded(49, ()=>{ window.__stirSet([2,3]); window.__knotStir(40); }); e.mid={lit:D().lit, ext:D().ext, mul:D().mul}; _rod.step=function(){ throw new Error('boom'); };
+    let threw=null; try{ window.__knotStir(1); }catch(x){ threw=String(x && x.message || x).slice(0,80); }
+    e.after={threw, stir:!!_stir, sw:D().sw===null, running:H.running(), lit:lits(), hid:hid(), ext:D().ext, mul:D().mul, play:H.el('play').textContent, status:status()};
+    H.play(); e.started=H.running(); runEnd(100000); e.end={status:status().slice(0,80), det:_detRobust(3), clear:clearNow()};
+    // отказ ядра на плохой силе: нечисловое ядро самоотталкивания даёт нечисловую силу — setExt ядра бросает, S кончается честной пометкой
+    seeded(50, ()=>{ window.__stirSet([2]); window.__knotStir(20); }); const core0=SREP.core; SREP.core=NaN; let threw2=null; try{ window.__knotStir(2); }catch(x){ threw2=String(x && x.message || x).slice(0,80); } SREP.core=core0;
+    e.badForce={threw:threw2, stir:!!_stir, running:H.running(), lit:lits(), ext:D().ext, status:status().slice(0,110)}; if(!H.running()) H.play(); runEnd(100000); e.badForce.end=status().slice(0,60); e.badForce.det=_detRobust(3);
+    out.error=e;
+    checks.error=eq(e.mid.lit,[2,3]) && e.mid.ext && e.mid.mul && e.after.threw===null && !e.after.stir && e.after.sw && !e.after.running && e.after.lit==='000' && e.after.hid==='000' && !e.after.ext && !e.after.mul && e.after.play==='Physics' &&
+      /^⚠ S stopped: physics engine error \(boom\)/.test(e.after.status) && e.started && /^P done/.test(e.end.status) && e.end.det===3 && e.end.clear>=0.999 &&
+      e.badForce.threw===null && !e.badForce.stir && !e.badForce.running && e.badForce.lit==='000' && !e.badForce.ext && /^⚠ S stopped: physics engine error \(rod\.setExt/.test(e.badForce.status) && /^P done/.test(e.badForce.end) && e.badForce.det===3; }
+
+  if(only.includes('newknot')){ const n={}; toRest(KN.trefoil.prep, 1, 5, 28);
+    seeded(51, ()=>{ window.__stirSet([1,2,3]); window.__knotStir(60); }); n.mid={lit:D().lit}; H.clickPreset('figure8');   // новый узел во время раунда
+    n.preset={stir:!!_stir, sw:D().sw===null, running:H.running(), lit:lits(), hid:hid(), ext:D().ext, mul:D().mul, armed:D().armed, last:D().last, round:D().round, status:status().slice(0,40)};
+    seeded(52, ()=>H.play()); runEnd(100000); n.p2={status:status().slice(0,40), det:[knotDet,_detRobust(3)], hid:hid(), lit:lits()};
+    seeded(53, ()=>{ window.__stirSet([2,3]); window.__knotStir(60); }); H.el('clear').onclick();   // Clear во время раунда
+    n.clear={stir:!!_stir, sw:D().sw===null, running:H.running(), lit:lits(), hid:hid(), ext:D().ext, mul:D().mul, verts:verts.length, armed:D().armed};
+    window.__stirSet([3]); n.armedNoKnot=window.__stirSet(); H.clickPreset('trefoil'); n.armedAfterKnot=window.__stirSet();   // назначенный набор на новый узел не переходит
+    out.newknot=n;
+    checks.newknot=eq(n.mid.lit,[1,2,3]) && !n.preset.stir && n.preset.sw && !n.preset.running && n.preset.lit==='000' && n.preset.hid==='111' && !n.preset.ext && !n.preset.mul && n.preset.armed.length===0 && n.preset.last.length===0 && n.preset.round===0 && /^knot built/.test(n.preset.status) &&
+      /^P done/.test(n.p2.status) && n.p2.det[0]===5 && n.p2.det[1]===5 && n.p2.hid==='000' && !n.clear.stir && n.clear.sw && !n.clear.running && n.clear.lit==='000' && n.clear.hid==='111' && !n.clear.ext && !n.clear.mul && n.clear.verts===0 && eq(n.armedNoKnot,[3]) && n.armedAfterKnot.length===0; }
+
+  if(only.includes('resample')){ const r={}; toRest(KN.trefoil.prep, 1, 5, 29); const inv0=lab.knotInvariant(flat(verts)), N0=N;
+    seeded(54, ()=>{ window.__stirSet([1,2,3]); window.__knotStir(120); r.before=D().arrays;
+      const two=[]; for(let i=0;i<N;i++){ const a=verts[i], b=verts[(i+1)%N]; two.push([a.x,a.y,a.z]); two.push([(a.x+b.x)/2,(a.y+b.y)/2,(a.z+b.z)/2]); }   // та же ломаная, вдвое больше вершин — подмена за спиной ядра посреди раунда
+      _setVertsFrom(two.map(p=>new THREE.Vector3(p[0],p[1],p[2]))); r.swap={N, stir:!!_stir, running:H.running(), lit:D().lit}; let threw=null;
+      try{ window.__knotStir(1); r.step1={arrays:D().arrays, ext:D().ext, mul:D().mul}; window.__knotStir(1); r.step2={arrays:D().arrays, ext:D().ext, mul:D().mul, fMax:forceMax(), mr:mulRange(), pairs:D().pairs, centresOk:D().sw.w1.concat(D().sw.pears, D().sw.w3).every(q=>q.c>=0 && q.c<N)};
+        window.__knotStir(100); const keep=[]; for(let i=0;i<N;i++) if(i%4!==3) keep.push([verts[i].x, verts[i].y, verts[i].z]); const r3=window.__knotSetVerts(keep); window.__knotStir(2);   // второй раз — люком стенда: каждая четвёртая вершина убрана, остальные пересэмплированы сплайном по равным дугам
+        r.step3={N, ret:r3, arrays:D().arrays, ext:D().ext, mul:D().mul, fMax:forceMax(), centresOk:D().sw.w1.concat(D().sw.pears, D().sw.w3).every(q=>q.c>=0 && q.c<N)};
+        let k=0, cmin=Infinity, bad=0; while(_stir){ window.__knotStir(1); k++; if(_stir){ const a=D().arrays; if(a.rodN!==N || (a.mul!==null && a.mul!==N) || (a.ext!==null && a.ext!==3*N) || (a.p!==null && a.p!==N)) bad++; if(k%300===0){ const c=lab.clearance(flat(verts), _rod.sEff).clear; if(c<cmin) cmin=c; } } } r.rest={steps:k, bad, clearMin:isFinite(cmin)? +cmin.toFixed(6) : null}; }catch(x){ threw=String(x && x.stack || x).slice(0,300); } r.threw=threw; });
+    runEnd(200000); const inv1=lab.knotInvariant(flat(verts)); r.end={N, status:status().slice(0,170), det:_detRobust(3), invOk:inv1.ok && lab.sameKnotInvariant(inv0, inv1), clear:clearNow(), edge:+lab.edgeStats(flat(verts)).maxRelErr.toExponential(2), reason:window.__knotRod().endReason, ext:D().ext, mul:D().mul};
+    out.resample=r;
+    checks.resample=r.before.N===N0 && r.before.mul===N0 && r.before.ext===3*N0 && r.before.p===N0 && r.before.k3===N0 && r.swap.N===2*N0 && r.swap.stir && r.swap.running && r.threw===null &&
+      r.step2.arrays.N===2*N0 && r.step2.arrays.rodN===2*N0 && r.step2.arrays.mul===2*N0 && r.step2.arrays.ext===6*N0 && r.step2.arrays.p===2*N0 && r.step2.arrays.k3===2*N0 && r.step2.ext && r.step2.mul && isFinite(r.step2.fMax) && r.step2.mr[0]>=1 && r.step2.centresOk && r.step2.pairs>0 &&
+      r.step3.N===Math.round(1.5*N0) && r.step3.arrays.rodN===r.step3.N && r.step3.arrays.mul===r.step3.N && r.step3.arrays.ext===3*r.step3.N && r.step3.arrays.p===r.step3.N && r.step3.arrays.k3===r.step3.N && r.step3.ext && r.step3.mul && isFinite(r.step3.fMax) && r.step3.centresOk &&
+      r.rest.bad===0 && (r.rest.clearMin===null || r.rest.clearMin>=0.999) && r.end.N===r.step3.N && /^P done \(round 1 after S\)/.test(r.end.status) && r.end.det===3 && r.end.invOk && r.end.clear>=0.999 && +r.end.edge<1e-4 && !r.end.ext && !r.end.mul; }
+
+  if(only.includes('auto')){ const a={}; const c0=ROD_CAP_MIN, c1=ROD_CAP_PER_N;
+    fresh(()=>{ a.knot=unknot(+(env.S3_UNK||14)); }, 1, 2); const inv0=()=>lab.knotInvariant(flat(verts));
+    Object.assign(SREP, {laps:1}); Object.assign(SWAVE, {speed:2}); window.__stirCfg({s2v:2, s3v:2, s2l:1, s3l:1});   // быстрые короткие раунды: обход за N/2 шагов
+    ROD_CAP_MIN=+(env.S3_CAP||40); ROD_CAP_PER_N=0;                                                      // P обрывается пределом шагов — узел остаётся запутанным, условие автоповтора (det 1, Ê > 1.05) держится
+    seeded(55, ()=>H.play()); runEnd(100000); const invA=inv0(); a.p0={status:status().slice(0,110), E:+normE().toFixed(3), runDet:_runDet, pending:!!window.__stirAutoPending, hid:hid()};
+    a.rounds=[]; seeded(56, ()=>{ H.el('stir2').onclick(); H.el('stir3').onclick();   // раунд 1 — нажатиями: Stir 2, затем к нему Stir 3
+      for(let r=1; r<=5; r++){ const q={round:D().round, lit:D().lit, btn:lits(), hid:hid(), set0:D().sw? D().sw.set0 : null, pears:D().sw? D().sw.pears.length : -1, w3:D().sw? D().sw.w3.length : -1, laps:_sw? _sw.passes : null, status:status().slice(0,70)};
+        let k=0; while(_stir && k<100000){ window.__knotStir(1); k++; } q.steps=_dbgStir.sw.steps; q.loose=_dbgStir.sw.loose; q.litEnd=_dbgStir.sw.lit; q.last=D().last; runEnd(100000); q.E=+normE().toFixed(3); q.pEnd=status().slice(0,60); q.pending=!!window.__stirAutoPending; a.rounds.push(q);
+        const go=window.__stirAutoPending; window.__stirAutoPending=null; if(!go) break; go(); if(!_stir) break; } });
+    const invB=inv0(); a.after={rounds:a.rounds.length, round:D().round, lit:lits(), hid:hid(), invOk:invB.ok && lab.sameKnotInvariant(invA, invB), det:_detRobust(3), clear:+lab.clearance(flat(verts), _rod? _rod.sEff : sNom()).clear.toFixed(6)};
+    // после отпускания последнего метода и после Stop автоповтора нет, хотя узел по-прежнему det 1 и не окружность
+    Object.assign(SREP, {rounds:20});   // запас раундов: автоповтор теперь может запретить только флаг «пользователь отпустил / отменил»
+    seeded(57, ()=>{ H.el('stir3').onclick(); window.__knotStir(30); H.el('stir3').onclick(); }); runEnd(100000); a.relNoAuto={E:+normE().toFixed(3), runDet:_runDet, noAuto:D().noAuto, pending:!!window.__stirAutoPending, status:status().slice(0,50)};
+    seeded(58, ()=>{ H.el('stir2').onclick(); window.__knotStir(30); }); H.play(); H.play(); runEnd(100000); a.cancelNoAuto={E:+normE().toFixed(3), noAuto:D().noAuto, pending:!!window.__stirAutoPending, status:status().slice(0,50)};
+    // новый раунд кнопкой снова разрешает автоповтор — уже с набором этого раунда
+    seeded(59, ()=>{ H.el('stir1').onclick(); let k=0; while(_stir && k<100000){ window.__knotStir(1); k++; } }); runEnd(100000); a.again={E:+normE().toFixed(3), last:D().last, pending:!!window.__stirAutoPending, round:D().round}; window.__stirAutoPending=null;
+    ROD_CAP_MIN=c0; ROD_CAP_PER_N=c1; restore(); out.auto=a;
+    const R=a.rounds, autoR=R.slice(1);
+    checks.auto=a.knot.isUnknot && a.knot.det===1 && a.p0.runDet===1 && a.p0.E>1.05 && !a.p0.pending && /stopped at the step limit/.test(a.p0.status) && R.length>=2 && R.length<=srep0.rounds &&
+      eq(R[0].lit,[2,3]) && eq(R[0].set0,[2]) && R.every((q,i)=>q.round===i+1 && eq(q.lit,[2,3]) && q.btn==='011' && q.hid==='000' && eq(q.litEnd,[2,3]) && eq(q.last,[2,3]) && q.pears===cfg0.s2n && q.w3===cfg0.s3n && q.laps===1) &&
+      autoR.every(q=>eq(q.set0,[2,3]) && /^S \(Stir 2\+3: /.test(q.status)) && R.slice(0,-1).every(q=>q.pending && q.E>1.05) && (R.length<srep0.rounds? (R[R.length-1].E<=1.05) : !R[R.length-1].pending) &&
+      a.after.lit==='000' && a.after.invOk && a.after.det===1 && a.after.clear>=0.999 && (a.relNoAuto.E<=1.05 || (a.relNoAuto.noAuto && !a.relNoAuto.pending && a.relNoAuto.runDet===1)) && (a.cancelNoAuto.E<=1.05 || (a.cancelNoAuto.noAuto && !a.cancelNoAuto.pending)) &&
+      (a.again.E<=1.05 || (eq(a.again.last,[1]) && a.again.pending)); }
+
+  if(only.includes('loose')){ const l={}; toRest(()=>{ l.knot=unknot(8); }, 1, 2, 60); l.rest={E:+normE().toFixed(4), status:status().slice(0,60), reason:window.__knotRod().endReason};
+    seeded(61, ()=>{ window.__stirSet([1,2,3]); window.__knotStir(1); let k=0; while(_stir && k<200000){ window.__knotStir(1); k++; } }); const sw=_dbgStir.sw;
+    l.S={steps:sw.steps, loose:sw.loose, methods:sw.methods, laps:sw.passes}; l.after={lit:lits(), ext:D().ext, mul:D().mul, running:H.running(), last:D().last}; runEnd(200000);
+    l.end={status:status().slice(0,190), E:+normE().toFixed(4), det:_detRobust(3), pending:!!window.__stirAutoPending, lit:lits(), hid:hid()}; window.__stirAutoPending=null; out.loose=l;
+    checks.loose=l.knot.isUnknot && (l.rest.E>1.05 || (sw.loose && sw.steps===20)) && sw.passes===srep0.laps && l.after.lit==='000' && !l.after.ext && !l.after.mul && l.after.running && eq(l.after.last,[1,2,3]) &&
+      /^P done \(round 1 after S\)/.test(l.end.status) && (!sw.loose || /\(Stir 1\+2\+3\) loosened the knot \(\d+ steps\)/.test(l.end.status)) && l.end.det===1 && l.end.lit==='000' && l.end.hid==='000' && (l.end.E>1.05 || !l.end.pending); }
+
+  // сила по формуле задания полным перебором пар (без списка): огибающая груш — из их центров, радиус действия — тот, с которым страница считала силу
+  const brute=(has1)=>{ const n=N, X=_rod.x, l0=_rod.L0, C=window.__stirCfg(), sw=D().sw, rc=D().rc, c=SREP.core*_rod.sTarget, c2=c*c, W=SREP.amp*l0*l0*l0*l0/n, a0=SREP.a0, bg=has1? 1 : 0, A=C.s2a, Z=C.s2z, F=new Float64Array(3*n), p=new Float64Array(n);
+    const h=Math.max(2, C.s2w*n/2), cut=Math.min(Math.ceil(2*h), (n-1)>>1);
+    for(const q of sw.pears){ const c0=Math.round(q.c); for(let i=0;i<n;i++){ let d=((i-c0)%n+n)%n; if(d>n/2) d-=n; if(Math.abs(d)<=cut){ const u=(c0+d-q.c)/h; p[i]+=Math.exp(-2*u*u); } } }
+    for(let i=0;i<n;i++) if(p[i]>1) p[i]=1; let pairs=0;
+    for(let i=0;i<n;i++) for(let j=i+1;j<n;j++){ const arc=Math.min(j-i, n-(j-i)); if(arc<=a0) continue; const dx=X[3*i]-X[3*j], dy=X[3*i+1]-X[3*j+1], dz=X[3*i+2]-X[3*j+2], r2=dx*dx+dy*dy+dz*dz; let g;
+      if(p[i]===0 && p[j]===0){ if(!bg || r2>rc*rc) continue; g=W/Math.pow(r2+c2, 2); } else { const l=1+Z*Math.max(p[i], p[j]), f=bg+A*(p[i]+p[j]); if(!(f>0) || r2>rc*rc*l*l) continue; g=W*f*l*l*l/Math.pow(r2+c2*l*l, 2); }
+      pairs++; F[3*i]+=g*dx; F[3*i+1]+=g*dy; F[3*i+2]+=g*dz; F[3*j]-=g*dx; F[3*j+1]-=g*dy; F[3*j+2]-=g*dz; }
+    return {F, pairs, pmax:Math.max(...p)}; };
+  const relDiff=(a, b)=>{ let m=0, d=0; for(let i=0;i<a.length;i++){ const x=Math.abs(b[i]); if(x>m) m=x; const y=Math.abs(a[i]-b[i]); if(!(y<=d)) d=y; } return m>0? d/m : d; };
+  // множители жёсткости прямым счётом: M^min(1, Σ колоколов) у каждого метода, стыку — наибольший
+  const bruteMul=(has1, has3)=>{ const n=N, C=window.__stirCfg(), sw=D().sw, K=new Float64Array(n).fill(1);
+    const bell=(list, sig, cut, M)=>{ const g=new Float64Array(n); for(const q of list){ const c0=Math.floor(q.c); for(let i=0;i<n;i++){ let d=((i-c0)%n+n)%n; if(d>n/2) d-=n; if(Math.abs(d)<=cut){ let x=i-q.c; x=((x%n)+n+n/2)%n-n/2; g[i]+=Math.exp(-x*x/(2*sig*sig)); } } } return g.map(v=>Math.pow(M, Math.min(1, v))); };
+    if(has1){ const sig=_sw.sig, k1=bell(sw.w1, sig, Math.ceil(4*sig), SWAVE.M); for(let i=0;i<n;i++) K[i]=Math.max(K[i], k1[i]); }
+    if(has3){ const sig=Math.max(1, C.s3w*n/4), k3=bell(sw.w3, sig, Math.min(Math.ceil(4*sig), (n-1)>>1), C.s3a); for(let i=0;i<n;i++) K[i]=Math.max(K[i], k3[i]); }
+    return K; };
+
+  if(only.includes('force')){ const f={cases:[]}; let all=true;
+    const cases=[ {set:[2], cfg:{}}, {set:[1,2], cfg:{}}, {set:[1,2,3], cfg:{s2z:4, s2a:3}}, {set:[2], cfg:{s2z:0, s2a:50}}, {set:[1,2], cfg:{s2z:0, s2a:0}}, {set:[2,3], cfg:{s2w:0.5, s2n:2, s3w:0.5, s3n:2}}, {set:[1,2], cfg:{s2w:0.01, s2n:16, s2v:2, s2z:8}}, {set:[2], cfg:{s2v:0.01, s2z:1, s2n:1}}, {set:[1,3], cfg:{s3n:16, s3w:0.01, s3v:2, s3a:1e6}}, {set:[3], cfg:{s3n:1, s3w:0.3, s3a:37}} ];
+    for(const [ci, cs] of cases.entries()){ restore(); toRest(ci%2? KN.figure8.prep : KN.trefoil.prep, 1, 5, 70+ci); window.__stirCfg(cs.cfg); const has=k=>cs.set.indexOf(k)>=0;
+      const r={set:cs.set.join('+'), cfg:cs.cfg, N, samples:0, fRel:0, mRel:0, pairsPage:0, pairsBrute:0, builds:0};
+      seeded(700+ci, ()=>{ window.__stirSet(cs.set); window.__knotStir(1); let k=1; while(_stir && k<700){ window.__knotStir(1); k++; if(!_stir) break;
+          if(k%23===0){ r.samples++;
+            if(has(1)||has(2)){ if(has(2)){ const b=brute(has(1)); const e=relDiff(_rodExt, b.F); if(e>r.fRel) r.fRel=e; r.pairsBrute=Math.max(r.pairsBrute, b.pairs); r.pmax=b.pmax; } r.pairsPage=Math.max(r.pairsPage, D().pairs); }
+            if(has(1)||has(3)){ const e=relDiff(_rodMul, bruteMul(has(1), has(3))); if(e>r.mRel) r.mRel=e; } } }
+        r.builds=D().builds; r.steps=k; if(_stir) H.play(); });   // отмена: дальше раунд не нужен
+      r.ok=r.samples>=20 && r.fRel<1e-9 && r.mRel<1e-12 && (!has(2) || r.pairsPage>=r.pairsBrute); if(!r.ok) all=false; f.cases.push(r); console.error('force', r.set, JSON.stringify(r)); }
+    restore(); out.force=f; checks.force=all; }
+
+  if(only.includes('lost')){ const l={}; restore(); toRest(KN.trefoil.prep, 1, 5, 95);
+    seeded(96, ()=>{ window.__stirSet([1,2]); window.__knotStir(50); l.before={extLow:D().sw.extLow, extZero:D().sw.extZero, extMin:D().sw.extMin, mark:/force off/.test(runStatus())};
+      const r=_rod, s0=r.step; r.step=function(){ const o=s0.call(r); o.extScale=0; return o; };   // как если бы ядро свело силу к нулю (после ~24 отказов шагов подряд оно делает это само; с 5.01-exp сила потом возвращается)
+      window.__knotStir(7); l.during={extLow:D().sw.extLow, extZero:D().sw.extZero, extMin:D().sw.extMin, status:runStatus().slice(0,170), stir:!!_stir};
+      r.step=s0; window.__knotStir(1); l.after={mark:/force off/.test(runStatus()), extZero:D().sw.extZero}; let k=0; while(_stir && k<60000){ window.__knotStir(50); k+=50; } });
+    const sw=_dbgStir.sw; l.sum={extLow:sw.extLow, extZero:sw.extZero, extMin:sw.extMin, steps:sw.steps}; runEnd(100000); l.end={status:status().slice(0,200), det:_detRobust(3)}; out.lost=l;
+    checks.lost=l.before.extZero===0 && !l.before.mark && l.during.extZero===7 && l.during.extLow>=7 && l.during.extMin===0 && /· ⚠ force off \(the engine backed it off after rejected steps\)$/.test(l.during.status) && l.during.stir && !l.after.mark && l.after.extZero===7 &&
+      l.sum.extZero===7 && l.sum.extMin===0 && new RegExp('\\(Stir 1\\+2\\) done \\('+l.sum.steps+' steps, force lost on 7\\)').test(l.end.status) && l.end.det===3; }
+
+  if(only.includes('equiv')){ const q={}; restore(); toRest(KN.figure8.prep, 1, 5, 90);
+    seeded(91, ()=>{ window.__stirSet([1]); window.__knotStir(180);
+      _rpAcc=Infinity; _rpRc=0; swApply(); const Fstd=Float64Array.from(_rodExt), rc1=D().rc, pairs1=D().pairs;                        // стандартное самоотталкивание Stir 1 (rodRepel) со свежим списком пар
+      window.__stirCfg({s2a:0, s2z:0}); window.__stirSet([1,2]); const F0=Float64Array.from(_rodExt), rc2=D().rc, pairs2=D().pairs;          // + груши без амплитуды и без роста зоны: та же сила, бит в бит
+      window.__stirCfg({s2a:7}); const F7=Float64Array.from(_rodExt);                                                                    // груши добавляются к стандартному
+      window.__stirSet([2]); window.__stirCfg({s2a:1}); const Fu=Float64Array.from(_rodExt);                                              // одни груши с A = 1 (те же центры: набор менялся только у Stir 1)
+      let exact=true; for(let i=0;i<Fstd.length;i++) if(Fstd[i]!==F0[i]) exact=false; const sum=new Float64Array(Fstd.length); for(let i=0;i<sum.length;i++) sum[i]=Fstd[i]+7*Fu[i];
+      q.r={rcSame:rc1===rc2, pairs:[pairs1, pairs2], exactA0Z0:exact, addRel:relDiff(F7, sum), fStdMax:Math.max(...Fstd.map(Math.abs)), fUnitMax:Math.max(...Fu.map(Math.abs))}; H.play(); });
+    restore(); out.equiv=q; checks.equiv=q.r.rcSame && q.r.pairs[0]===q.r.pairs[1] && q.r.exactA0Z0 && q.r.addRel<1e-12 && q.r.fStdMax>0 && q.r.fUnitMax>0; }
+
+  if(only.includes('bgdef')){ const b={}; restore(); window.__stirCfg(pageDef); toRest(KN.trefoil.prep, 1, 5, 120); b.E0=+normE().toFixed(4);
+    seeded(121, ()=>{ window.__stirSet([2]); window.__knotStir(1); b.start={lit:D().lit, kind:D().kind, ext:D().ext, mul:D().mul, driven:!!(_rodInfo && _rodInfo.driven), status:status().slice(0,90)};
+      let k=1, fRel=0, samples=0, pairsMin=Infinity; while(_stir && k<400){ window.__knotStir(1); k++; if(!_stir) break; if(k%29===0){ const q=brute(true); const e=relDiff(_rodExt, q.F); if(e>fRel) fRel=e; samples++; if(D().pairs<pairsMin) pairsMin=D().pairs; } }
+      b.bg1={fRel, samples, pairsMin};
+      window.__stirCfg({s2b:0}); window.__knotStir(1); const q0=brute(false); b.bg0={kind:D().kind, fRel:relDiff(_rodExt, q0.F), pairs:D().pairs, status:status().slice(0,60)};   // фон выключили на ходу: остаются одни груши
+      window.__stirCfg({s2b:1}); window.__knotStir(1); b.back={kind:D().kind, fRel:relDiff(_rodExt, brute(true).F)};
+      let n=0; while(_stir && n<200000){ window.__knotStir(50); n+=50; } });
+    const sw=_dbgStir.sw; b.S={steps:sw.steps, methods:sw.methods, rej:sw.rej, extZero:sw.extZero}; runEnd(100000); b.end={status:status().slice(0,150), E:+normE().toFixed(4), det:_detRobust(3), clear:clearNow(), reason:window.__knotRod().endReason, ext:D().ext, mul:D().mul, lit:lits()};
+    restore(); out.bgdef=b;
+    checks.bgdef=eq(b.start.lit,[2]) && b.start.kind===3 && b.start.ext && !b.start.mul && b.start.driven && /^S \(Stir 2: 4 pears on self-repulsion\)/.test(b.start.status) && b.bg1.samples>=10 && b.bg1.fRel<1e-9 && b.bg1.pairsMin>0 &&
+      b.bg0.kind===2 && b.bg0.fRel<1e-9 && /^S \(Stir 2: 4 pears\)/.test(b.bg0.status) && b.back.kind===3 && b.back.fRel<1e-9 && eq(b.S.methods,[2]) && b.S.extZero===0 &&
+      /^P done \(round 1 after S\).*S: pears ×4 on self-repulsion \(Stir 2\)/.test(b.end.status) && b.end.det===3 && b.end.clear>=0.999 && b.end.reason==='equilibrium' && !b.end.ext && !b.end.mul && b.end.lit==='000' && Math.abs(b.end.E/b.E0-1)<0.02; }
+
+  if(only.includes('laps')){ const L={rows:[]}; restore(); window.__stirCfg(pageDef); const c0=ROD_CAP_MIN, c1=ROD_CAP_PER_N;
+    fresh(()=>{ L.knot=unknot(+(env.S3_UNK||14)); }, 1, 2); ROD_CAP_MIN=40; ROD_CAP_PER_N=0; seeded(130, ()=>H.play()); runEnd(100000); L.p0={E:+normE().toFixed(3), runDet:_runDet}; window.__stirAutoPending=null;   // det 1, P оборван пределом шагов — узел запутан
+    const probe=(setArr, cfg)=>{ if(cfg) window.__stirCfg(cfg); let q=null; seeded(131, ()=>{ window.__stirSet(setArr); window.__knotStir(1); const w=D().sw; q={set:setArr.join('+'), cfg:cfg||null, det:_runDet, N, laps:w? +(w.travel/N).toFixed(9) : null, vg:w? w.vg : null, maxSteps:w? w.maxSteps : null, status:status().slice(0,80)}; if(_stir) H.play(); }); window.__stirAutoPending=null; window.__stirCfg(pageDef); return q; };
+    L.rows.push(probe([1]), probe([2]), probe([1,2]), probe([3]), probe([2,3]), probe([1,2,3]), probe([2], {s2l:10, s2v:0.5}), probe([2,3], {s2l:3, s3l:20}));
+    ROD_CAP_MIN=c0; ROD_CAP_PER_N=c1; toRest(KN.trefoil.prep, 1, 5, 132); L.true1=probe([2]); L.true2=probe([1,2,3]);   // настоящий узел: один обход
+    restore(); out.laps=L; const R=L.rows, near=(a,b)=>Math.abs(a-b)<1e-6;
+    checks.laps=L.knot.isUnknot && L.p0.runDet===1 && L.p0.E>1.05 && R.every(q=>q.det===1 && q.maxSteps===Math.round(q.laps*q.N/q.vg)+1) &&
+      near(R[0].laps,6) && R[0].vg===0.1 && near(R[1].laps,40) && R[1].vg===0.25 && /lap 1\/40/.test(R[1].status) && near(R[2].laps,16) && R[2].vg===0.1 && near(R[3].laps,6) && R[3].vg===0.1 && near(R[4].laps,16) && R[4].vg===0.1 && near(R[5].laps,16) &&
+      near(R[6].laps,10) && R[6].vg===0.5 && near(R[7].laps,20) && R[7].vg===0.1 && near(L.true1.laps,1) && L.true1.vg===0.25 && near(L.true2.laps,1) && L.true2.vg===0.1; }
+
+  restore(); out.checks=checks; out.ok=Object.values(checks).length>0 && Object.values(checks).every(Boolean);
+  return out;
+})()
