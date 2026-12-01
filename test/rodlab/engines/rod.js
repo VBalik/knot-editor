@@ -81,6 +81,16 @@ const makeRod = (function () {
     denseProbe: 24      // … and the cluster mode is tried again after this many dense steps
   };
 
+  // Math.hypot of three finite numbers as V8 computes it (scaled by the largest, Kahan sum), without its per-call allocation
+  function hyp3(a, b, c) {
+    a = a < 0 ? -a : a; b = b < 0 ? -b : b; c = c < 0 ? -c : c;
+    let mx = 0; if (a > mx) mx = a; if (b > mx) mx = b; if (c > mx) mx = c;
+    if (mx === 0) return 0;
+    let n = a / mx, sum = 0, comp = 0, sd = n * n - comp, pre = sum + sd; comp = (pre - sum) - sd; sum = pre;
+    n = b / mx; sd = n * n - comp; pre = sum + sd; comp = (pre - sum) - sd; sum = pre;
+    n = c / mx; sd = n * n - comp; pre = sum + sd; comp = (pre - sum) - sd; sum = pre;
+    return Math.sqrt(sum) * mx;
+  }
   function sReqF(a, s) { const t = a / s; return t >= HALF_PI ? s : s * Math.sin(t); }
   // largest s with s·sin(min(a/s, π/2)) ≤ d  (pair thickness; Infinity if d ≥ a)
   function tauPairF(d, a) {
@@ -177,6 +187,61 @@ const makeRod = (function () {
     return { factor, solve3, solve1 };
   }
 
+
+  // ---- the solve of BandAL (see below) as a function of its arrays: out = A_ρ⁻¹ b with the factor Lb (band, 7 per column),
+  // Li (reciprocal diagonal), W (L⁻¹·border, 6 per row), D6 (factor of the 6×6 Schur complement); wk, r6 are work space.
+  // It lives outside the closures on purpose: a function made once per engine instance is optimised by V8 for the first
+  // instance only (with the arrays of that instance folded in); every later instance in the same process shares a generic
+  // version that was measured 35 % slower, and compiles it again. This one is compiled once and is the same for all.
+  // The sweeps are row-oriented with the last six solved values in locals, and they take in the neighbouring passes (the
+  // removal of the mean, the border correction). For every entry the operations and their order are exactly those of the
+  // column sweeps followed by separate passes: the results are the same bit for bit.
+  function bandSolve3(b, out, N, Lb, Li, W, D6, wk, r6) {
+    const n3 = 3 * (N - 2), nb = n3 - 6;
+    let m0 = 0, m1 = 0, m2 = 0;
+    for (let k = 0; k < 3 * N; k += 3) { m0 += b[k]; m1 += b[k + 1]; m2 += b[k + 2]; }
+    m0 /= N; m1 /= N; m2 /= N;
+    // wk ← L⁻¹ (b − mean)
+    { let x1 = 0, x2 = 0, x3 = 0, x4 = 0, x5 = 0, x6 = 0;
+      for (let i = 0; i < 6; i++) {
+        let s = b[i] - (i === 0 || i === 3 ? m0 : i === 1 || i === 4 ? m1 : m2);
+        for (let j = 0; j < i; j++) s -= Lb[j * 7 + i - j] * wk[j];
+        s *= Li[i]; wk[i] = s;
+        x6 = x5; x5 = x4; x4 = x3; x3 = x2; x2 = x1; x1 = s;
+      }
+      for (let i = 6, c = 42; i < n3; i += 3, c += 21) {      // three rows (x, y, z of a node) per pass: each has its own mean
+        let x = (b[i] - m0 - Lb[c - 36] * x6 - Lb[c - 30] * x5 - Lb[c - 24] * x4 - Lb[c - 18] * x3 - Lb[c - 12] * x2 - Lb[c - 6] * x1) * Li[i];
+        wk[i] = x; x6 = x5; x5 = x4; x4 = x3; x3 = x2; x2 = x1; x1 = x;
+        x = (b[i + 1] - m1 - Lb[c - 29] * x6 - Lb[c - 23] * x5 - Lb[c - 17] * x4 - Lb[c - 11] * x3 - Lb[c - 5] * x2 - Lb[c + 1] * x1) * Li[i + 1];
+        wk[i + 1] = x; x6 = x5; x5 = x4; x4 = x3; x3 = x2; x2 = x1; x1 = x;
+        x = (b[i + 2] - m2 - Lb[c - 22] * x6 - Lb[c - 16] * x5 - Lb[c - 10] * x4 - Lb[c - 4] * x3 - Lb[c + 2] * x2 - Lb[c + 8] * x1) * Li[i + 2];
+        wk[i + 2] = x; x6 = x5; x5 = x4; x4 = x3; x3 = x2; x2 = x1; x1 = x;
+      } }
+    { let a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0;
+      for (let k = 0, r = 0; k < n3; k++, r += 6) { const w = wk[k]; a0 += W[r] * w; a1 += W[r + 1] * w; a2 += W[r + 2] * w; a3 += W[r + 3] * w; a4 += W[r + 4] * w; a5 += W[r + 5] * w; }
+      r6[0] = b[n3] - m0 - a0; r6[1] = b[n3 + 1] - m1 - a1; r6[2] = b[n3 + 2] - m2 - a2; r6[3] = b[n3 + 3] - m0 - a3; r6[4] = b[n3 + 4] - m1 - a4; r6[5] = b[n3 + 5] - m2 - a5; }
+    for (let j = 0; j < 6; j++) { let v = r6[j]; for (let k = 0; k < j; k++) v -= D6[j * 6 + k] * r6[k]; r6[j] = v / D6[j * 6 + j]; }
+    for (let j = 5; j >= 0; j--) { let v = r6[j]; for (let k = j + 1; k < 6; k++) v -= D6[k * 6 + j] * r6[k]; r6[j] = v / D6[j * 6 + j]; }
+    const v0 = r6[0], v1 = r6[1], v2 = r6[2], v3 = r6[3], v4 = r6[4], v5 = r6[5];
+    // wk ← L⁻ᵀ (wk − W·v)
+    for (let j = n3 - 1, r = 6 * (n3 - 1); j >= nb; j--, r -= 6) {
+      const cj = j * 7; let x = wk[j] - (W[r] * v0 + W[r + 1] * v1 + W[r + 2] * v2 + W[r + 3] * v3 + W[r + 4] * v4 + W[r + 5] * v5);
+      const m = n3 - 1 - j;
+      for (let a = 1; a <= m; a++) x -= Lb[cj + a] * wk[j + a];
+      wk[j] = x * Li[j];
+    }
+    { let y1 = wk[nb], y2 = wk[nb + 1], y3 = wk[nb + 2], y4 = wk[nb + 3], y5 = wk[nb + 4], y6 = wk[nb + 5];
+      for (let j = nb - 1, cj = (nb - 1) * 7, r = 6 * (nb - 1); j >= 0; j--, cj -= 7, r -= 6) {
+        const x = (wk[j] - (W[r] * v0 + W[r + 1] * v1 + W[r + 2] * v2 + W[r + 3] * v3 + W[r + 4] * v4 + W[r + 5] * v5)
+          - Lb[cj + 1] * y1 - Lb[cj + 2] * y2 - Lb[cj + 3] * y3 - Lb[cj + 4] * y4 - Lb[cj + 5] * y5 - Lb[cj + 6] * y6) * Li[j];
+        wk[j] = x; y6 = y5; y5 = y4; y4 = y3; y3 = y2; y2 = y1; y1 = x;
+      } }
+    let s0 = 0, s1 = 0, s2 = 0;
+    for (let k = 0; k < n3; k += 3) { s0 += wk[k]; s1 += wk[k + 1]; s2 += wk[k + 2]; }
+    s0 = (s0 + v0 + v3) / N; s1 = (s1 + v1 + v4) / N; s2 = (s2 + v2 + v5) / N;
+    for (let k = 0; k < n3; k += 3) { out[k] = wk[k] - s0; out[k + 1] = wk[k + 1] - s1; out[k + 2] = wk[k + 2] - s2; }
+    out[n3] = v0 - s0; out[n3 + 1] = v1 - s1; out[n3 + 2] = v2 - s2; out[n3 + 3] = v3 - s0; out[n3 + 4] = v4 - s1; out[n3 + 5] = v5 - s2;
+  }
 
   // ---- augmented operator A_ρ = (1/τ)I + K + ρ·JᵀJ (3×3 blocks, cyclic block-pentadiagonal, SPD): banded Cholesky
   // (half-bandwidth 6) of the first N−2 nodes + 6×6 Schur complement of the two border nodes
@@ -276,52 +341,8 @@ const makeRod = (function () {
       }
       return true;
     }
-    function fwd(v, o) {          // v[o .. o+n3) ← L⁻¹ v
-      const nb = n3 - HB;
-      for (let j = 0, cj = 0, q = o; j < nb; j++, cj += W7, q++) {
-        const x = v[q] * Li[j]; v[q] = x;
-        v[q + 1] -= Lb[cj + 1] * x; v[q + 2] -= Lb[cj + 2] * x; v[q + 3] -= Lb[cj + 3] * x;
-        v[q + 4] -= Lb[cj + 4] * x; v[q + 5] -= Lb[cj + 5] * x; v[q + 6] -= Lb[cj + 6] * x;
-      }
-      for (let j = nb; j < n3; j++) {
-        const cj = j * W7, x = v[o + j] * Li[j]; v[o + j] = x;
-        const m = n3 - 1 - j;
-        for (let a = 1; a <= m; a++) v[o + j + a] -= Lb[cj + a] * x;
-      }
-    }
-    function bwd(v) {             // v[0 .. n3) ← L⁻ᵀ v
-      const nb = n3 - HB;
-      for (let j = n3 - 1; j >= nb; j--) {
-        const cj = j * W7; let x = v[j];
-        const m = n3 - 1 - j;
-        for (let a = 1; a <= m; a++) x -= Lb[cj + a] * v[j + a];
-        v[j] = x * Li[j];
-      }
-      for (let j = nb - 1, cj = (nb - 1) * W7; j >= 0; j--, cj -= W7) {
-        v[j] = (v[j] - Lb[cj + 1] * v[j + 1] - Lb[cj + 2] * v[j + 2] - Lb[cj + 3] * v[j + 3] - Lb[cj + 4] * v[j + 4] - Lb[cj + 5] * v[j + 5] - Lb[cj + 6] * v[j + 6]) * Li[j];
-      }
-    }
     // out = A_ρ⁻¹ b (b mean-free in exact arithmetic; the mean is removed from b and from the result)
-    function solve3(b, out) {
-      let m0 = 0, m1 = 0, m2 = 0;
-      for (let k = 0; k < 3 * N; k += 3) { m0 += b[k]; m1 += b[k + 1]; m2 += b[k + 2]; }
-      m0 /= N; m1 /= N; m2 /= N;
-      for (let k = 0; k < n3; k += 3) { wk[k] = b[k] - m0; wk[k + 1] = b[k + 1] - m1; wk[k + 2] = b[k + 2] - m2; }
-      fwd(wk, 0);
-      { let a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0;
-        for (let k = 0, r = 0; k < n3; k++, r += 6) { const w = wk[k]; a0 += W[r] * w; a1 += W[r + 1] * w; a2 += W[r + 2] * w; a3 += W[r + 3] * w; a4 += W[r + 4] * w; a5 += W[r + 5] * w; }
-        r6[0] = b[n3] - m0 - a0; r6[1] = b[n3 + 1] - m1 - a1; r6[2] = b[n3 + 2] - m2 - a2; r6[3] = b[n3 + 3] - m0 - a3; r6[4] = b[n3 + 4] - m1 - a4; r6[5] = b[n3 + 5] - m2 - a5; }
-      for (let j = 0; j < 6; j++) { let v = r6[j]; for (let k = 0; k < j; k++) v -= D6[j * 6 + k] * r6[k]; r6[j] = v / D6[j * 6 + j]; }
-      for (let j = 5; j >= 0; j--) { let v = r6[j]; for (let k = j + 1; k < 6; k++) v -= D6[k * 6 + j] * r6[k]; r6[j] = v / D6[j * 6 + j]; }
-      { const v0 = r6[0], v1 = r6[1], v2 = r6[2], v3 = r6[3], v4 = r6[4], v5 = r6[5];
-        for (let k = 0, r = 0; k < n3; k++, r += 6) wk[k] -= W[r] * v0 + W[r + 1] * v1 + W[r + 2] * v2 + W[r + 3] * v3 + W[r + 4] * v4 + W[r + 5] * v5; }
-      bwd(wk);
-      let s0 = 0, s1 = 0, s2 = 0;
-      for (let k = 0; k < n3; k += 3) { s0 += wk[k]; s1 += wk[k + 1]; s2 += wk[k + 2]; }
-      s0 = (s0 + r6[0] + r6[3]) / N; s1 = (s1 + r6[1] + r6[4]) / N; s2 = (s2 + r6[2] + r6[5]) / N;
-      for (let k = 0; k < n3; k += 3) { out[k] = wk[k] - s0; out[k + 1] = wk[k + 1] - s1; out[k + 2] = wk[k + 2] - s2; }
-      out[n3] = r6[0] - s0; out[n3 + 1] = r6[1] - s1; out[n3 + 2] = r6[2] - s2; out[n3 + 3] = r6[3] - s0; out[n3 + 4] = r6[4] - s1; out[n3 + 5] = r6[5] - s2;
-    }
+    function solve3(b, out) { bandSolve3(b, out, N, Lb, Li, W, D6, wk, r6); }
     return { factor, solve3, isOk() { return ok; } };
   }
 
@@ -353,6 +374,56 @@ const makeRod = (function () {
     return { factor, solve };
   }
 
+  // ---- kernels of step(): its loops over the rows and the vertices as plain functions of their arrays (compiled once for
+  // all engine instances; step() itself is control flow that V8 deoptimises whenever a rarely taken branch is first met,
+  // and loops left inline would then run in the interpreter). The arithmetic and its order are those of the inline loops.
+  // (a number argument that meets a computed double in a conditional is first made a number: it would be boxed on every pass)
+  function kGapsEst(M, sTry, Aa, Dd, gapv, actI, muI) {     // gaps at the forbidden distance sTry, face = violated rows; true if any
+    sTry = +sTry;
+    let viol = false;
+    const farT = Math.PI / 2 * sTry;
+    for (let k = 0; k < M; k++) { const a = Aa[k]; gapv[k] = Dd[k] - (a >= farT ? sTry : sTry * Math.sin(a / sTry)); actI[k] = gapv[k] < 0 ? 1 : 0; muI[k] = 0; if (gapv[k] < 0) viol = true; }
+    return viol;
+  }
+  function kGaps(M, sTry, sameS, gFloor, Dd, Sr, Aa, mu, gapv, actI, mu0) {     // gaps for the step solve, initial face, copy of the multipliers
+    sTry = +sTry; gFloor = +gFloor;
+    const farT2 = Math.PI / 2 * sTry;
+    for (let k = 0; k < M; k++) {
+      let gp;
+      if (sameS) gp = Dd[k] - Sr[k]; else { const a = Aa[k]; gp = Dd[k] - (a >= farT2 ? sTry : sTry * Math.sin(a / sTry)); }
+      if (gp < gFloor) gp = gFloor; gapv[k] = gp; actI[k] = mu[k] > 0 || gp < 0 ? 1 : 0; mu0[k] = mu[k];
+    }
+  }
+  function kSums(N, Dl, dS, Fn, f, res) {     // dS = Dl; res = Δ·F, Δ·f, f·f, F·F, Δ·Δ
+    let dAd = 0, fd = 0, f2 = 0, F2 = 0, d2 = 0;
+    for (let k = 0; k < 3 * N; k++) { const d = Dl[k]; dS[k] = d; dAd += d * Fn[k]; fd += d * f[k]; f2 += f[k] * f[k]; F2 += Fn[k] * Fn[k]; d2 += d * d; }
+    res[0] = dAd; res[1] = fd; res[2] = f2; res[3] = F2; res[4] = d2;
+  }
+  function kTurn(N, dPrev, xn, x, res) {      // res[0], res[1] = path of (previous step + trial step), part of it on which a vertex turns back
+    let wAll = 0, wRev = 0;
+    for (let k = 0; k < 3 * N; k += 3) {
+      const ax = dPrev[k], ay = dPrev[k + 1], az = dPrev[k + 2], bx = xn[k] - x[k], by = xn[k + 1] - x[k + 1], bz = xn[k + 2] - x[k + 2];
+      const w = Math.sqrt(ax * ax + ay * ay + az * az) + Math.sqrt(bx * bx + by * by + bz * bz);
+      wAll += w; if (ax * bx + ay * by + az * bz < 0) wRev += w;
+    }
+    res[0] = wAll; res[1] = wRev;
+  }
+  function kCommit(N, pureRepair, dPrev, xn, x, xw, c0, c1, c2, res) {      // x ← xn, xw = x + centroid (and the measure of kTurn)
+    let wAll = 0, wRev = 0;
+    for (let k = 0; k < 3 * N; k += 3) {
+      const ax = dPrev[k], ay = dPrev[k + 1], az = dPrev[k + 2], bx = xn[k] - x[k], by = xn[k + 1] - x[k + 1], bz = xn[k + 2] - x[k + 2];
+      const w = Math.sqrt(ax * ax + ay * ay + az * az) + Math.sqrt(bx * bx + by * by + bz * bz);
+      wAll += w; if (ax * bx + ay * by + az * bz < 0) wRev += w;
+      if (!pureRepair) { dPrev[k] = bx; dPrev[k + 1] = by; dPrev[k + 2] = bz; }     // (a bare restoration of the clearance is not a step of the flow: the direction of the last one is kept)
+      x[k] = xn[k]; x[k + 1] = xn[k + 1]; x[k + 2] = xn[k + 2];
+      xw[k] = xn[k] + c0; xw[k + 1] = xn[k + 1] + c1; xw[k + 2] = xn[k + 2] + c2;
+    }
+    res[0] = wAll; res[1] = wRev;
+  }
+
+  // offsets of the 14 "forward" cells of the list build (the own cell and 13 neighbours): q = 13 … 26 → (q/9|0)−1, ((q/3|0)%3)−1, q%3−1
+  const NB_A = new Int8Array(27), NB_B = new Int8Array(27), NB_C = new Int8Array(27);
+  for (let q = 0; q < 27; q++) { NB_A[q] = (q / 9 | 0) - 1; NB_B[q] = ((q / 3 | 0) % 3) - 1; NB_C[q] = q % 3 - 1; }
   function RowSet() {
     return { n: 0, cap: 0, I: new Int32Array(0), J: new Int32Array(0), U: new Float64Array(0), V: new Float64Array(0),
       Nr: new Float64Array(0), Dd: new Float64Array(0), Aa: new Float64Array(0), Sr: new Float64Array(0), mu: new Float64Array(0), K: new Uint8Array(0) };
@@ -364,6 +435,122 @@ const makeRod = (function () {
     R.I = g(R.I, Int32Array, 1); R.J = g(R.J, Int32Array, 1); R.U = g(R.U, Float64Array, 1); R.V = g(R.V, Float64Array, 1);
     R.Nr = g(R.Nr, Float64Array, 3); R.Dd = g(R.Dd, Float64Array, 1); R.Aa = g(R.Aa, Float64Array, 1); R.Sr = g(R.Sr, Float64Array, 1);
     R.mu = g(R.mu, Float64Array, 1); R.K = g(R.K, Uint8Array, 1); R.cap = cap;
+  }
+
+  // ---- kernels of the constrained solve: the loops over the vertices and the rows as plain functions of their arrays.
+  // (1) They are outside makeRod on purpose: a function made per engine instance is optimised by V8 for the first instance
+  // only; later instances in the same process share slower generic code and compile it again. These are compiled once.
+  // (2) conSolve is left as pure control flow: its rarely taken branches deoptimise it again and again, and loops left
+  // inline would then run in the interpreter, boxing every double (measured: 350 MB of garbage in one cold run).
+  // The arithmetic and its order are exactly those of the inline loops they replace.
+  function kApplyGT(N, tg, vE, vC, out, nAct, actIdx, I, J, U, V, Nr) {      // out = Jᵀ vE + Cᵀ vC (active rows)
+    // edge part, vertex by vertex: out_k = (0 + t_{k−1}) − t_k and out_0 = (0 − t_0) + t_{N−1} with t_a = vE[a]·tangent_a —
+    // literally the operations of "fill with 0, then out[a+1] += t_a, out[a] −= t_a for a = 0 … N−1", without the passes
+    // over memory (the explicit zero is kept: it decides the sign of a zero result)
+    { const kl = 3 * N - 3, vl = vE[N - 1], v0 = vE[0], x0 = v0 * tg[0], y0 = v0 * tg[1], z0 = v0 * tg[2];
+      out[0] = (0 - x0) + vl * tg[kl]; out[1] = (0 - y0) + vl * tg[kl + 1]; out[2] = (0 - z0) + vl * tg[kl + 2];
+      let px = x0, py = y0, pz = z0;
+      for (let a = 1, k = 3; a < N; a++, k += 3) {
+        const v = vE[a], tx = v * tg[k], ty = v * tg[k + 1], tz = v * tg[k + 2];
+        out[k] = (0 + px) - tx; out[k + 1] = (0 + py) - ty; out[k + 2] = (0 + pz) - tz;
+        px = tx; py = ty; pz = tz;
+      } }
+    for (let q = 0; q < nAct; q++) {
+      const k = actIdx[q], v = vC[k]; if (v === 0) continue;
+      const i0 = 3 * I[k], i1 = I[k] + 1 === N ? 0 : i0 + 3, j0 = 3 * J[k], j1 = J[k] + 1 === N ? 0 : j0 + 3, u = U[k], w = V[k];
+      const nx = v * Nr[3 * k], ny = v * Nr[3 * k + 1], nz = v * Nr[3 * k + 2];
+      const a0 = 1 - u, b0 = 1 - w;
+      out[i0] -= a0 * nx; out[i0 + 1] -= a0 * ny; out[i0 + 2] -= a0 * nz;
+      out[i1] -= u * nx; out[i1 + 1] -= u * ny; out[i1 + 2] -= u * nz;
+      out[j0] += b0 * nx; out[j0 + 1] += b0 * ny; out[j0 + 2] += b0 * nz;
+      out[j1] += w * nx; out[j1 + 1] += w * ny; out[j1 + 2] += w * nz;
+    }
+  }
+  function kApplyGE(N, tg, vec, outE) {
+    for (let a = 0, k = 0; a < N; a++, k += 3) {
+      const b = a + 1 === N ? 0 : k + 3;
+      outE[a] = tg[k] * (vec[b] - vec[k]) + tg[k + 1] * (vec[b + 1] - vec[k + 1]) + tg[k + 2] * (vec[b + 2] - vec[k + 2]);
+    }
+  }
+  function kRowDots(N, nAct, actIdx, I, J, U, V, Nr, vec, out) {   // out[k] = c_k·vec for the active rows
+    for (let q = 0; q < nAct; q++) {
+      const k = actIdx[q], ri = I[k], rj = J[k], i0 = 3 * ri, i1 = ri + 1 === N ? 0 : i0 + 3, j0 = 3 * rj, j1 = rj + 1 === N ? 0 : j0 + 3, u = U[k], w = V[k], a0 = 1 - u, b0 = 1 - w;
+      out[k] = Nr[3 * k] * (b0 * vec[j0] + w * vec[j1] - a0 * vec[i0] - u * vec[i1]) +
+               Nr[3 * k + 1] * (b0 * vec[j0 + 1] + w * vec[j1 + 1] - a0 * vec[i0 + 1] - u * vec[i1 + 1]) +
+               Nr[3 * k + 2] * (b0 * vec[j0 + 2] + w * vec[j1 + 2] - a0 * vec[i0 + 2] - u * vec[i1 + 2]);
+    }
+  }
+  function kPrecE(N, rhoFac, tmD, tmO, r, z) {
+    for (let a = 0; a < N; a++) {
+      const p = a === 0 ? N - 1 : a - 1, q = a + 1 === N ? 0 : a + 1;
+      z[a] = (rhoFac + tmD[a]) * r[a] + tmO[a] * r[q] + tmO[p] * r[p];
+    }
+  }
+  function kDot(n, a, b) { let s = 0; for (let k = 0; k < n; k++) s += a[k] * b[k]; return s; }
+  function kFinite(n, v) { for (let k = 0; k < n; k++) if (!(v[k] === v[k])) return false; return true; }
+  function kResidual(N, Fn, fv, gv) { for (let k = 0; k < 3 * N; k++) Fn[k] = fv[k] + gv[k]; }
+  function kResE(N, rE, rE0, qE) { for (let a = 0; a < N; a++) rE[a] = rE0[a] - qE[a]; }
+  function kResC(nAct, actIdx, rC, gapv) { for (let q = 0; q < nAct; q++) { const k = actIdx[q]; rC[k] = -gapv[k] - rC[k]; } }
+  function kStartDir(N, pE, zE, rE, nAct, actIdx, pC, zC, rC) {     // p = z; returns r·z
+    let rz = 0;
+    for (let a = 0; a < N; a++) { pE[a] = zE[a]; rz += rE[a] * zE[a]; }
+    for (let q = 0; q < nAct; q++) { const k = actIdx[q]; pC[k] = zC[k]; rz += rC[k] * zC[k]; }
+    return rz;
+  }
+  function kGapWork(N, yv, rE, nAct, actIdx, muv, rC) {             // Σ|λ·r| over the edge rows and the face
+    let gs = 0;
+    for (let a = 0; a < N; a++) { const v = yv[a] * rE[a]; gs += v < 0 ? -v : v; }
+    for (let q = 0; q < nAct; q++) { const k = actIdx[q], v = muv[k] * rC[k]; gs += v < 0 ? -v : v; }
+    return gs;
+  }
+  function kPSp(N, pE, qE, nAct, actIdx, pC, qC) {                  // p·Sp
+    let pSp = 0;
+    for (let a = 0; a < N; a++) pSp += pE[a] * qE[a];
+    for (let q = 0; q < nAct; q++) { const k = actIdx[q]; pSp += pC[k] * qC[k]; }
+    return pSp;
+  }
+  function kUpdate(al, N, yv, pE, rE, qE, nAct, actIdx, muv, pC, rC, qC, Dl, wv, Fn, gv) {    // λ += α p, r −= α q, Δ += α w, F += α g; returns Δ·F
+    for (let a = 0; a < N; a++) { yv[a] += al * pE[a]; rE[a] -= al * qE[a]; }
+    for (let q = 0; q < nAct; q++) { const k = actIdx[q]; muv[k] += al * pC[k]; rC[k] -= al * qC[k]; }
+    let sdf = 0;
+    for (let k = 0; k < 3 * N; k++) { const a = Dl[k] + al * wv[k], b = Fn[k] + al * gv[k]; Dl[k] = a; Fn[k] = b; sdf += a * b; }
+    return sdf;
+  }
+  function kNewDir(be, N, pE, zE, nAct, actIdx, pC, zC) {
+    for (let a = 0; a < N; a++) pE[a] = zE[a] + be * pE[a];
+    for (let q = 0; q < nAct; q++) { const k = actIdx[q]; pC[k] = zC[k] + be * pC[k]; }
+  }
+  // violation of the inactive rows by the displacement Dl → cdl (0: not a candidate), local maxima per vertex → nmsS/nmsV
+  function kViol(N, M, addTol, Dl, dmv, actI, rowTag, csCall, cdl, gapv, I, J, U, V, Nr, nmsS, nmsV, nmsId) {
+    // per-vertex displacement bound: a row can be violated only if its gap is below the motion of its own vertices
+    for (let i = 0, k3 = 0; i < N; i++, k3 += 3) { const ax = Dl[k3], ay = Dl[k3 + 1], az = Dl[k3 + 2]; dmv[i] = Math.sqrt(ax * ax + ay * ay + az * az); }
+    for (let k = 0; k < M; k++) {
+      if (actI[k] || rowTag[k] === -csCall) { cdl[k] = 0; continue; }
+      const gk = gapv[k];
+      if (gk > addTol) {
+        const i = I[k], j = J[k], i1 = i + 1 === N ? 0 : i + 1, j1 = j + 1 === N ? 0 : j + 1;
+        const da = dmv[i] > dmv[i1] ? dmv[i] : dmv[i1], db = dmv[j] > dmv[j1] ? dmv[j] : dmv[j1];
+        if (gk > da + db) { cdl[k] = 0; continue; }
+      }
+      const i_ = I[k], j_ = J[k], i0 = 3 * i_, i1 = i_ + 1 === N ? 0 : i0 + 3, j0 = 3 * j_, j1 = j_ + 1 === N ? 0 : j0 + 3, u_ = U[k], w_ = V[k], a0 = 1 - u_, b0 = 1 - w_, Nr_ = Nr;
+      const v = -gk - (Nr_[3 * k] * (b0 * Dl[j0] + w_ * Dl[j1] - a0 * Dl[i0] - u_ * Dl[i1]) +
+        Nr_[3 * k + 1] * (b0 * Dl[j0 + 1] + w_ * Dl[j1 + 1] - a0 * Dl[i0 + 1] - u_ * Dl[i1 + 1]) +
+        Nr_[3 * k + 2] * (b0 * Dl[j0 + 2] + w_ * Dl[j1 + 2] - a0 * Dl[i0 + 2] - u_ * Dl[i1 + 2]));
+      cdl[k] = v;
+      if (v > addTol) {
+        const i = I[k], j = J[k];
+        if (nmsS[i] !== nmsId || v > nmsV[i]) { nmsS[i] = nmsId; nmsV[i] = v; }
+        if (nmsS[j] !== nmsId || v > nmsV[j]) { nmsS[j] = nmsId; nmsV[j] = v; }
+      }
+    }
+  }
+  // zC ← (L·Lᵀ)⁻¹ rC on the rows of the dense factor (rows of L at dsPtr[a]·cap, row numbers dsPosRow[a]); returns rC·zC
+  function kDsSolve(m, cap, dsPtr, dsPosRow, dsL, dsT, rC, zC) {
+    let rzc = 0;
+    for (let a = 0; a < m; a++) { const ra = dsPtr[a] * cap; let v = rC[dsPosRow[a]]; for (let c = 0; c < a; c++) v -= dsL[ra + c] * dsT[c]; dsT[a] = v / dsL[ra + a]; }
+    for (let a = m - 1; a >= 0; a--) { let v = dsT[a]; for (let c = a + 1; c < m; c++) v -= dsL[dsPtr[c] * cap + a] * dsT[c]; dsT[a] = v / dsL[dsPtr[a] * cap + a]; }
+    for (let a = 0; a < m; a++) { const k = dsPosRow[a]; zC[k] = dsT[a]; rzc += rC[k] * dsT[a]; }
+    return rzc;
   }
 
   function makeRod(cfg) {
@@ -506,8 +693,8 @@ const makeRod = (function () {
     // bending operator K (pentadiagonal, weights lam = L0/edge), T = JJᵀ and its factor, T_m (edge-block preconditioner)
     let kDirty = true, lamWas = false;
     function buildOps() {
-      let uni = mUniform;
-      for (let a = 0; a < N; a++) { const l = el[a] > L0 / o.maxLam ? L0 / el[a] : o.maxLam; lam[a] = settling ? l : 1; if (lam[a] !== 1) uni = false; }
+      let uni = mUniform; const maxLam = +o.maxLam;
+      for (let a = 0; a < N; a++) { const l = el[a] > L0 / maxLam ? L0 / el[a] : maxLam; lam[a] = settling ? l : 1; if (lam[a] !== 1) uni = false; }
       if (kDirty || settling || lamWas) {
         lamWas = settling;
         for (let i = 0; i < N; i++) {
@@ -598,7 +785,7 @@ const makeRod = (function () {
       for (let a = 0, k = 0; a < N; a++, k += 3) {
         const b = a + 1 === N ? 0 : k + 3;
         mid[k] = 0.5 * (xa[k] + xa[b]); mid[k + 1] = 0.5 * (xa[k + 1] + xa[b + 1]); mid[k + 2] = 0.5 * (xa[k + 2] + xa[b + 2]);
-        const l = Math.hypot(xa[b] - xa[k], xa[b + 1] - xa[k + 1], xa[b + 2] - xa[k + 2]); if (l > lmx) lmx = l;
+        const l = hyp3(xa[b] - xa[k], xa[b + 1] - xa[k + 1], xa[b + 2] - xa[k + 2]); if (l > lmx) lmx = l;
       }
       elMaxList = lmx;
       const R = listCut + lmx, R2 = R * R, RL1 = SQRT3 * R, inv = 1 / R;
@@ -612,7 +799,7 @@ const makeRod = (function () {
       for (let i = 0, k = 0; i < N; i++, k += 3) {
         const mx = mid[k], my = mid[k + 1], mz = mid[k + 2], ca = cxi[i], cb = cyi[i], cc_ = czi[i];
         for (let q = 13; q < 27; q++) {
-          const da = (q / 9 | 0) - 1, db = ((q / 3 | 0) % 3) - 1, dc = q % 3 - 1;
+          const da = NB_A[q], db = NB_B[q], dc = NB_C[q];
           const qa = ca + da, qb = cb + db, qc = cc_ + dc, own = q === 13;
           for (let j = hHead[(Math.imul(qa, 73856093) ^ Math.imul(qb, 19349663) ^ Math.imul(qc, 83492791)) & (hSize - 1)]; j >= 0; j = hNext[j]) {
             if ((own && j <= i) || cxi[j] !== qa || cyi[j] !== qb || czi[j] !== qc) continue;
@@ -644,7 +831,9 @@ const makeRod = (function () {
     // Sets scClear (= lab clearance(xa, s) as long as it is below 1 + slack/s), scDAll (smallest distance of non-adjacent
     // segments and of vertices i, i+2), scDFar (smallest distance of far strands). If R: collects rows with gap < slack.
     let nr = 0, scR = null, scX = null, scTau = Infinity, scWantTau = false;
-    function emit(i, j, u, v, d, a, kind, sr) {
+    const em = new Float64Array(5);   // arguments of emit (u, v, d, a, sr): V8 does not inline it and would box them
+    function emit(i, j, kind) {
+      const u = em[0], v = em[1], d = em[2], a = em[3], sr = em[4];
       if (!(d > 1e-14 * L0)) return;
       const R = scR, xa = scX;
       if (nr >= R.cap) growRows(R, nr + 1);
@@ -656,6 +845,7 @@ const makeRod = (function () {
       R.mu[nr] = 0; R.K[nr] = kind; nr++;
     }
     function scan(xa, s, slack, R) {
+      s = +s; slack = +slack;         // (typed as numbers: otherwise s_req = "s or s·sin(…)" is boxed for every pair)
       stats.scans++;
       // a pair that is now closer than s + slack was closer than s + slack + 2·drift when the list was built
       if (listAcc === Infinity || !(s <= listS * (1 + 1e-12)) || s + slack + 2 * listDrift(xa) > listCut) buildList(xa, s, slack);
@@ -677,7 +867,7 @@ const makeRod = (function () {
             const d = Math.sqrt(d2), r = d / sr; if (r < mc) mc = r;
             if (scWantTau && r < 1) { const tp = tauPairF(d, k * L0); if (tp < scTau) scTau = tp; }
             if (isFarV && d2 < dfar2) dfar2 = d2;
-            if (R && d - sr < slack) emit(i, j, 0, 0, d, k * L0, 0, sr);
+            if (R && d - sr < slack) { em[0] = 0; em[1] = 0; em[2] = d; em[3] = k * L0; em[4] = sr; emit(i, j, 0); }
           }
           if (d2 > limS2) continue;                       // segments cannot be within s + slack
           // segment pair (i, j): if the nearest points are the facing ends x_{i+1}, x_j it is a vertex pair (cd k−1) or an edge
@@ -696,7 +886,7 @@ const makeRod = (function () {
           const r = d / srr; if (r < mc) mc = r;
           if (scWantTau && r < 1) { const tp = tauPairF(d, a); if (tp < scTau) scTau = tp; }
           if (a >= farA && ss[0] < dfar2) dfar2 = ss[0];
-          if (R && d - srr < slack && !(k === 2 && ss[1] === 1 && ss[2] === 0)) emit(i, j, ss[1], ss[2], d, a, 1, srr);   // (k = 2, facing ends) is an edge
+          if (R && d - srr < slack && !(k === 2 && ss[1] === 1 && ss[2] === 0)) { em[0] = ss[1]; em[1] = ss[2]; em[2] = d; em[3] = a; em[4] = srr; emit(i, j, 1); }   // (k = 2, facing ends) is an edge
         }
       }
       // --- far pairs (list), cheap coordinate prefilter first
@@ -725,7 +915,7 @@ const makeRod = (function () {
             // (the contact may slide into either segment during the step); only edges (adjacent vertices) are dropped
             if (ss[1] === 1 && ss[2] === 0 && j - i === 2) continue;
             if (ss[1] === 0 && ss[2] === 1 && i + N - j === 2) continue;
-            emit(i, j, ss[1], ss[2], d, a, 1, srr);
+            em[0] = ss[1]; em[1] = ss[2]; em[2] = d; em[3] = a; em[4] = srr; emit(i, j, 1);
           }
         }
       }
@@ -766,30 +956,8 @@ const makeRod = (function () {
 
     // ------------------------------------------------------------------ constraint operators (edge rows + contact rows)
     let cvR = RA, nAct = 0, modeA = true;
-    function applyGT(vE, vC, out) {
-      out.fill(0);
-      for (let a = 0, k = 0; a < N; a++, k += 3) {
-        const b = a + 1 === N ? 0 : k + 3, v = vE[a], tx = v * tg[k], ty = v * tg[k + 1], tz = v * tg[k + 2];
-        out[b] += tx; out[b + 1] += ty; out[b + 2] += tz; out[k] -= tx; out[k + 1] -= ty; out[k + 2] -= tz;
-      }
-      const I = cvR.I, J = cvR.J, U = cvR.U, V = cvR.V, Nr = cvR.Nr;
-      for (let q = 0; q < nAct; q++) {
-        const k = actIdx[q], v = vC[k]; if (v === 0) continue;
-        const i0 = 3 * I[k], i1 = I[k] + 1 === N ? 0 : i0 + 3, j0 = 3 * J[k], j1 = J[k] + 1 === N ? 0 : j0 + 3, u = U[k], w = V[k];
-        const nx = v * Nr[3 * k], ny = v * Nr[3 * k + 1], nz = v * Nr[3 * k + 2];
-        const a0 = 1 - u, b0 = 1 - w;
-        out[i0] -= a0 * nx; out[i0 + 1] -= a0 * ny; out[i0 + 2] -= a0 * nz;
-        out[i1] -= u * nx; out[i1 + 1] -= u * ny; out[i1 + 2] -= u * nz;
-        out[j0] += b0 * nx; out[j0 + 1] += b0 * ny; out[j0 + 2] += b0 * nz;
-        out[j1] += w * nx; out[j1 + 1] += w * ny; out[j1 + 2] += w * nz;
-      }
-    }
-    function applyGE(vec, outE) {
-      for (let a = 0, k = 0; a < N; a++, k += 3) {
-        const b = a + 1 === N ? 0 : k + 3;
-        outE[a] = tg[k] * (vec[b] - vec[k]) + tg[k + 1] * (vec[b + 1] - vec[k + 1]) + tg[k + 2] * (vec[b + 2] - vec[k + 2]);
-      }
-    }
+    function applyGT(vE, vC, out) { kApplyGT(N, tg, vE, vC, out, nAct, actIdx, cvR.I, cvR.J, cvR.U, cvR.V, cvR.Nr); }
+    function applyGE(vec, outE) { kApplyGE(N, tg, vec, outE); }
     function rowDot(k, vec) {
       const I = cvR.I[k], J = cvR.J[k], i0 = 3 * I, i1 = I + 1 === N ? 0 : i0 + 3, j0 = 3 * J, j1 = J + 1 === N ? 0 : j0 + 3, u = cvR.U[k], w = cvR.V[k];
       const a0 = 1 - u, b0 = 1 - w, Nr = cvR.Nr;
@@ -797,22 +965,11 @@ const makeRod = (function () {
              Nr[3 * k + 1] * (b0 * vec[j0 + 1] + w * vec[j1 + 1] - a0 * vec[i0 + 1] - u * vec[i1 + 1]) +
              Nr[3 * k + 2] * (b0 * vec[j0 + 2] + w * vec[j1 + 2] - a0 * vec[i0 + 2] - u * vec[i1 + 2]);
     }
-    function rowDotsAct(vec, out) {   // out[k] = c_k·vec for the active rows
-      const I = cvR.I, J = cvR.J, U = cvR.U, V = cvR.V, Nr = cvR.Nr;
-      for (let q = 0; q < nAct; q++) {
-        const k = actIdx[q], ri = I[k], rj = J[k], i0 = 3 * ri, i1 = ri + 1 === N ? 0 : i0 + 3, j0 = 3 * rj, j1 = rj + 1 === N ? 0 : j0 + 3, u = U[k], w = V[k], a0 = 1 - u, b0 = 1 - w;
-        out[k] = Nr[3 * k] * (b0 * vec[j0] + w * vec[j1] - a0 * vec[i0] - u * vec[i1]) +
-                 Nr[3 * k + 1] * (b0 * vec[j0 + 1] + w * vec[j1 + 1] - a0 * vec[i0 + 1] - u * vec[i1 + 1]) +
-                 Nr[3 * k + 2] * (b0 * vec[j0 + 2] + w * vec[j1 + 2] - a0 * vec[i0 + 2] - u * vec[i1 + 2]);
-      }
-    }
+    function rowDotsAct(vec, out) { kRowDots(N, nAct, actIdx, cvR.I, cvR.J, cvR.U, cvR.V, cvR.Nr, vec, out); }   // out[k] = c_k·vec for the active rows
     function precE(r, z) {            // z = M_J⁻¹ r : (1/τ)T⁻¹ + T_m  (mode A)  |  T⁻¹ (mode I)
       if (!modeA) { TT.solve(r, z); return; }
       // S_JJ⁻¹ = (J A⁻¹ Jᵀ)⁻¹ + ρ with ρ ≥ 30·‖(J A⁻¹ Jᵀ)⁻¹‖: the tridiagonal part T_m is kept, the T⁻¹/τ part is below 1/30 of ρ
-      for (let a = 0; a < N; a++) {
-        const p = a === 0 ? N - 1 : a - 1, q = a + 1 === N ? 0 : a + 1;
-        z[a] = (rhoFac + tmD[a]) * r[a] + tmO[a] * r[q] + tmO[p] * r[p];
-      }
+      kPrecE(N, rhoFac, tmD, tmO, r, z);
     }
     function jacobi(k) {              // approximate diagonal of the Schur complement for contact row k
       const u = cvR.U[k], w = cvR.V[k], w0 = 1 - u, w2 = 1 - w;
@@ -837,8 +994,21 @@ const makeRod = (function () {
       clOk = new Uint8Array(0), clDirty = new Uint8Array(0), ufP = new Int32Array(0), vNext = new Int32Array(0);
     const vHead = new Int32Array(N).fill(-1), bV = new Int32Array(4 * 64), bW = new Float64Array(4 * 64), gI = new Float64Array(N); gI[0] = 1;
     function ufFind(a) { while (ufP[a] !== a) { ufP[a] = ufP[ufP[a]]; a = ufP[a]; } return a; }
+    // blocks of the previous build of the same solve (kept while rows are added to the face: a cluster whose rows are the same,
+    // in the same order, gets its block back instead of being assembled and factorised again — the result is the same bits)
+    let pvN = 0, clCall = -1, clSdN = 0, clRowsN = 0, pvRows = new Int32Array(0), pvStart = new Int32Array(0), pvLen = new Int32Array(0), pvOff = new Int32Array(0), pvOk = new Uint8Array(0), pvSd = new Float64Array(0);
     function buildClusters() {
-      nCl = 0; clStale = false;
+      pvN = 0;
+      if (clCall === csCall && nCl > 0 && nAct > 0 && !dsOn) {
+        if (pvRows.length < clRowsN) pvRows = new Int32Array(2 * clRowsN);
+        if (pvStart.length < nCl) { pvStart = new Int32Array(2 * nCl); pvLen = new Int32Array(2 * nCl); pvOff = new Int32Array(2 * nCl); pvOk = new Uint8Array(2 * nCl); }
+        if (pvSd.length < clSdN) pvSd = new Float64Array(2 * clSdN);
+        for (let e = 0; e < clRowsN; e++) pvRows[e] = clRows[e];
+        for (let e = 0; e < clSdN; e++) pvSd[e] = Sd[e];
+        for (let c = 0; c < nCl; c++) { pvStart[c] = clStartB[c]; pvLen[c] = clLenB[c]; pvOff[c] = clOffB[c]; pvOk[c] = clDirty[c] ? 2 : clOk[c]; }
+        pvN = nCl;
+      }
+      nCl = 0; clStale = false; clCall = -1;
       if (nAct === 0) {
         // an empty face: the dense factor of the previous solve (or of the previous row numbering) must not survive —
         // precC() would add its stale rows to the residual norm and CG would diverge (15.1: setTarget downwards)
@@ -881,7 +1051,15 @@ const makeRod = (function () {
       }
       nCl = w;
       if (Sd.length < off) Sd = new Float64Array(Math.max(off, 2 * Sd.length));
-      for (let c = 0; c < nCl; c++) { for (let e = 0; e < clLenB[c]; e++) clOf[clRows[clStartB[c] + e]] = c; buildBlock(c); }
+      for (let c = 0; c < nCl; c++) {
+        const st = clStartB[c], m = clLenB[c], pc = pvN > 0 ? clOf[clRows[st]] : -1;
+        let hit = pc >= 0 && pc < pvN && pvLen[pc] === m && pvOk[pc] < 2;
+        if (hit) { const ps = pvStart[pc]; for (let e = 0; e < m; e++) if (pvRows[ps + e] !== clRows[st + e]) { hit = false; break; } }
+        for (let e = 0; e < m; e++) clOf[clRows[st + e]] = c;
+        if (hit) { const po = pvOff[pc], oc = clOffB[c]; for (let e = 0, mm = m * m; e < mm; e++) Sd[oc + e] = pvSd[po + e]; clOk[c] = pvOk[pc]; clDirty[c] = 0; }
+        else buildBlock(c);
+      }
+      clCall = csCall; clSdN = off; clRowsN = n;
     }
     let clStartB = new Int32Array(64), clLenB = new Int32Array(64), clOffB = new Int32Array(64), lenTmp = new Int32Array(64);
     function sdLenTmp(c, v) {
@@ -945,7 +1123,7 @@ const makeRod = (function () {
       const S = new Float64Array(cap * cap);
       for (let a = 0; a < dsCap; a++) for (let b = 0; b < dsCap; b++) S[a * cap + b] = dsS[a * dsCap + b];
       const g = (A, C) => { const B = new C(cap); B.set(A); return B; };
-      dsS = S; dsL = new Float64Array(cap * cap); dsT = new Float64Array(cap);
+      dsS = S; dsL = new Float64Array(cap * cap); dsT = new Float64Array(cap); dsT2 = new Float64Array(cap);
       const ko = dsKeyOf; dsKeyOf = new Int32Array(cap).fill(-1); dsKeyOf.set(ko);
       dsRow = g(dsRow, Int32Array); dsStamp = g(dsStamp, Int32Array); dsUse = g(dsUse, Int32Array);
       dsPtr = new Int32Array(cap); dsPosRow = new Int32Array(cap); dsFree = new Int32Array(2 * cap);
@@ -980,7 +1158,9 @@ const makeRod = (function () {
       for (let s = 0; s < dsCap; s++) if (dsKeyOf[s] < 0) { dsKeyOf[s] = dsKey(R, k); dsRow[s] = k; dsStamp[s] = 0; dsUse[s] = dsCall; rowSlot[k] = s; dsLive++; return s; }
       return -1;
     }
-    // column of slot s (row k): S[·, s] = C·A_ρ⁻¹·c_k for all rows that have a slot (one banded solve)
+    // column of slot s (row k): S[·, s] = C·A_ρ⁻¹·c_k for the rows whose own column is of the current epoch (one banded
+    // solve). Entries against a stale slot are never read: the factor is built from fresh columns only, and when the stale
+    // slot gets its column that column writes both entries of the pair — so they are not computed here.
     function dsColumn(R, k, s) {
       gv.fill(0);
       const i0 = 3 * R.I[k], i1 = R.I[k] + 1 === N ? 0 : i0 + 3, j0 = 3 * R.J[k], j1 = R.J[k] + 1 === N ? 0 : j0 + 3, u = R.U[k], w = R.V[k];
@@ -988,7 +1168,7 @@ const makeRod = (function () {
       gv[i0] -= a0 * nx; gv[i0 + 1] -= a0 * ny; gv[i0 + 2] -= a0 * nz; gv[i1] -= u * nx; gv[i1 + 1] -= u * ny; gv[i1 + 2] -= u * nz;
       gv[j0] += b0 * nx; gv[j0 + 1] += b0 * ny; gv[j0 + 2] += b0 * nz; gv[j1] += w * nx; gv[j1 + 1] += w * ny; gv[j1 + 2] += w * nz;
       BA.solve3(gv, wv); stats.cols++;
-      for (let t = 0; t < dsCap; t++) { const r = dsRow[t]; if (dsKeyOf[t] < 0 || r < 0) continue; const v = rowDot(r, wv); dsS[t * dsCap + s] = v; dsS[s * dsCap + t] = v; }
+      for (let t = 0; t < dsCap; t++) { const r = dsRow[t]; if (dsKeyOf[t] < 0 || r < 0 || (dsStamp[t] !== dsEpoch && t !== s)) continue; const v = rowDot(r, wv); dsS[t * dsCap + s] = v; dsS[s * dsCap + t] = v; }
       dsStamp[s] = dsEpoch;
     }
     // Cholesky factor of the active face: append one row. A row whose pivot is not safely positive against the rows already
@@ -1005,6 +1185,35 @@ const makeRod = (function () {
       dsCount++; dsWork += 0.5 * m * m;
       if (!(d > o.densePivot * sd) || !(sd > 0)) { rowPos[k] = -2; dsFree[dsNFree++] = pr; dsBad++; return; }
       dsL[ro + m] = Math.sqrt(d); dsPtr[m] = pr; dsPosRow[m] = k; rowPos[k] = m; dsM = m + 1;
+    }
+    // Two rows at once (the rebuild of the factor). The forward substitution of a new row against the rows already in the
+    // factor is one long chain of subtractions, and its speed is the latency of that chain: two rows are two independent
+    // chains, so they are interleaved. The second row waits in dsT2 until the fate of the first is known (that decides its
+    // place and whether it gets one more entry), then it is finished exactly as dsAppend would. Same operations in the same
+    // order for every entry: the factor is the same bit for bit.
+    let dsT2 = new Float64Array(0);
+    function dsAppend2(k1, k2) {
+      const L = dsL, S = dsS, T2 = dsT2, P = dsPtr, cap = dsCap;
+      const m = dsM, s1 = rowSlot[k1], s2 = rowSlot[k2], pr = dsNFree > 0 ? dsFree[--dsNFree] : m, ro = pr * cap, so1 = s1 * cap, so2 = s2 * cap;
+      const sd1 = S[so1 + s1], sd2 = S[so2 + s2]; let d1 = sd1 * (1 + o.denseShift), d2 = sd2 * (1 + o.denseShift);
+      for (let a = 0; a < m; a++) {
+        const ra = P[a] * cap, sl = rowSlot[dsPosRow[a]]; let v1 = S[so1 + sl], v2 = S[so2 + sl];
+        for (let c = 0; c < a; c++) { const l = L[ra + c]; v1 -= l * L[ro + c]; v2 -= l * T2[c]; }
+        const p = L[ra + a]; v1 /= p; v2 /= p; L[ro + a] = v1; T2[a] = v2; d1 -= v1 * v1; d2 -= v2 * v2;
+      }
+      dsCount++; dsWork += 0.5 * m * m;
+      if (!(d1 > o.densePivot * sd1) || !(sd1 > 0)) { rowPos[k1] = -2; dsFree[dsNFree++] = pr; dsBad++; }
+      else { L[ro + m] = Math.sqrt(d1); P[m] = pr; dsPosRow[m] = k1; rowPos[k1] = m; dsM = m + 1; }
+      const m2 = dsM, pr2 = dsNFree > 0 ? dsFree[--dsNFree] : m2, ro2 = pr2 * cap;
+      for (let a = 0; a < m; a++) L[ro2 + a] = T2[a];
+      for (let a = m; a < m2; a++) {
+        const ra = P[a] * cap; let v = S[so2 + rowSlot[dsPosRow[a]]];
+        for (let c = 0; c < a; c++) v -= L[ra + c] * L[ro2 + c];
+        v /= L[ra + a]; L[ro2 + a] = v; d2 -= v * v;
+      }
+      dsCount++; dsWork += 0.5 * m2 * m2;
+      if (!(d2 > o.densePivot * sd2) || !(sd2 > 0)) { rowPos[k2] = -2; dsFree[dsNFree++] = pr2; dsBad++; return; }
+      L[ro2 + m2] = Math.sqrt(d2); P[m2] = pr2; dsPosRow[m2] = k2; rowPos[k2] = m2; dsM = m2 + 1;
     }
     function dsDelete(k) {
       const p = rowPos[k], m = dsM;
@@ -1043,15 +1252,15 @@ const makeRod = (function () {
       if (!same) {
         rowPos.fill(-1, 0, R.n);
         dsM = 0; dsNFree = 0; dsCount = 0;
-        for (let q = 0; q < nAct; q++) dsAppend(actIdx[q]);
+        let q = 0;
+        for (; q + 1 < nAct; q += 2) dsAppend2(actIdx[q], actIdx[q + 1]);
+        if (q < nAct) dsAppend(actIdx[q]);
       }
       return true;
     }
     function dsApply() {             // zC = (L·Lᵀ)⁻¹ rC on the face; returns rC·zC
-      const m = dsM; let rzc = 0; dsWork += m * m;
-      for (let a = 0; a < m; a++) { const ra = dsPtr[a] * dsCap; let v = rC[dsPosRow[a]]; for (let c = 0; c < a; c++) v -= dsL[ra + c] * dsT[c]; dsT[a] = v / dsL[ra + a]; }
-      for (let a = m - 1; a >= 0; a--) { let v = dsT[a]; for (let c = a + 1; c < m; c++) v -= dsL[dsPtr[c] * dsCap + a] * dsT[c]; dsT[a] = v / dsL[dsPtr[a] * dsCap + a]; }
-      for (let a = 0; a < m; a++) { const k = dsPosRow[a]; zC[k] = dsT[a]; rzc += rC[k] * dsT[a]; }
+      const m = dsM; dsWork += m * m;
+      let rzc = kDsSolve(m, dsCap, dsPtr, dsPosRow, dsL, dsT, rC, zC);
       if (dsCount > m) for (let q = 0; q < nAct; q++) { const k = actIdx[q]; if (rowPos[k] === -2) { const z = rC[k] / dC[k]; zC[k] = z; rzc += rC[k] * z; } }
       return rzc;
     }
@@ -1082,9 +1291,66 @@ const makeRod = (function () {
     // Projected PCG on the dual QP  min ½λᵀSλ − bᵀλ, μ ≥ 0  (S = G A⁻¹ Gᵀ): CG on the free face (all edge rows + contact rows
     // in actI), steps truncated at μ = 0 (the row leaves the face), violated bound rows join the face when the face is converged
     // (locally most violated first). Every operation decreases the dual objective, so the active set cannot cycle.
+    // ---- pieces of conSolve (it keeps no loop of its own: see the note on the kernels above makeRod)
+    let csTrF = false;
+    function csJacobi() { for (let q = 0; q < nAct; q++) dC[actIdx[q]] = jacobi(actIdx[q]); }
+    function csResidual(isA, fv, rE0, yv, muv) {      // Fn = fv + Gᵀλ, Dl = A⁻¹Fn, residuals of the edge rows and of the face
+      applyGT(yv, muv, gv);
+      if (fv) kResidual(N, Fn, fv, gv); else Fn.set(gv);
+      if (isA) BA.solve3(Fn, Dl); else Dl.set(Fn);
+      applyGE(Dl, qE);
+      kResE(N, rE, rE0, qE);
+      rowDotsAct(Dl, rC);
+      kResC(nAct, actIdx, rC, gapv);
+    }
+    function csRelease(muv) {         // rows at μ = 0 that the contact model wants to pull leave the face; true if any did
+      let any = false;
+      for (let q = 0; q < nAct; q++) { const k = actIdx[q]; if (muv[k] <= 0 && zC[k] < 0) { actI[k] = 0; muv[k] = 0; clRemove(k); any = true; if (rowTag[k] === csCall) rowTag[k] = -csCall; } }
+      return any;
+    }
+    function csStartDir() { precE(rE, zE); return kStartDir(N, pE, zE, rE, nAct, actIdx, pC, zC, rC); }     // p = z = M⁻¹r; returns r·z
+    function csAddRows(R, M, muv, addTol) {       // the locally most violated bound rows join the face; true if any did
+      const I = R.I, J = R.J; let added = false;
+      kViol(N, M, addTol, Dl, dmv, actI, rowTag, csCall, cdl, gapv, I, J, R.U, R.V, R.Nr, nmsS, nmsV, nmsId);
+      for (let k = 0; k < M; k++) {
+        const v = cdl[k]; if (!(v > addTol)) continue;
+        let best = true;
+        for (let e = 0; e < 2 && best; e++) {
+          const c = e === 0 ? I[k] : J[k];
+          for (let d = -2; d <= 2; d++) { let q = c + d; if (q < 0) q += N; else if (q >= N) q -= N; if (nmsS[q] === nmsId && nmsV[q] > v) { best = false; break; } }
+        }
+        if (best) { actI[k] = 1; muv[k] = 0; rC[k] = v; dC[k] = jacobi(k); actIdx[nAct++] = k; added = true; rowTag[k] = csCall; }
+      }
+      return added;
+    }
+    function csApply(isA) {           // q = S p (one banded solve); returns p·Sp
+      applyGT(pE, pC, gv);
+      if (isA) BA.solve3(gv, wv); else wv.set(gv);
+      applyGE(wv, qE);
+      rowDotsAct(wv, qC);
+      return kPSp(N, pE, qE, nAct, actIdx, pC, qC);
+    }
+    function csTrunc(muv, al) {       // step length truncated at the first μ = 0 (csTrF: truncated)
+      al = +al;                       // (a parameter that meets a computed double in a loop would be boxed on every pass)
+      let trunc = false;
+      for (let q = 0; q < nAct; q++) { const k = actIdx[q], pk = pC[k]; if (pk < 0 && muv[k] + al * pk < 0) { al = muv[k] > 0 ? -muv[k] / pk : 0; trunc = true; } }
+      csTrF = trunc;
+      return al;
+    }
+    function csBulkCount(muv, af) { let cnt = 0; for (let q = 0; q < nAct; q++) { const k = actIdx[q]; if (pC[k] < 0 && muv[k] + af * pC[k] < 0) cnt++; } return cnt; }
+    function csBulkRelease(muv, af) {
+      for (let q = 0; q < nAct; q++) { const k = actIdx[q]; if (pC[k] < 0 && muv[k] + af * pC[k] < 0) { muv[k] = 0; actI[k] = 0; clRemove(k); if (rowTag[k] === csCall) rowTag[k] = -csCall; } }
+    }
+    function csDropZero(muv) {
+      let mref = 0; for (let q = 0; q < nAct; q++) { const v = muv[actIdx[q]]; if (v > mref) mref = v; }
+      mref *= 1e-14;
+      for (let q = 0; q < nAct; q++) { const k = actIdx[q]; if (pC[k] < 0 && muv[k] <= mref) { muv[k] = 0; actI[k] = 0; clRemove(k); if (rowTag[k] === csCall) rowTag[k] = -csCall; } }
+    }
+    function csPrec() { precE(rE, zE); let rzn = kDot(N, rE, zE); rzn += precC(); return rzn; }     // z = M⁻¹r; returns r·z
+    function csMaxMu(muv) { let mm = 0; for (let q = 0; q < nAct; q++) { const v = muv[actIdx[q]]; if (v > mm) mm = v; } return mm; }
     function conSolve(isA, fv, rE0, R, yv, muv, absTol, addTol, rel0, itCap) {
       modeA = isA; cvR = R; stats.solves++; csCall++;
-      const M = R.n, I = R.I, J = R.J; let iters = 0, ok = true, rz = 0, rr0 = -1, rzFace = 0, restart = true, adds = 0, itAdd = -1, nAdd = -1, bulkLeft = 3;
+      const M = R.n; let iters = 0, ok = true, rz = 0, rr0 = -1, rzFace = 0, restart = true, adds = 0, itAdd = -1, nAdd = -1, bulkLeft = 3;
       rebuildAct(M, muv); clStale = true;
       dsOn = isA && dsWant && nAct <= dsMmax; dsItFirst = -1; dsFresh = false;
       if (dsOn) {
@@ -1093,14 +1359,8 @@ const makeRod = (function () {
         // columns are reused while the shape has hardly moved since they were computed and τ is of the same order
         if (dsForce || ratio > 3 || ratio < 1 / 3 || dsDrift > o.denseDrift * L0) { dsEpoch++; dsEpochStep = nstep; dsTau = tauFac; dsForce = false; dsFresh = true; dsDrift = 0; }
       }
-      for (let q = 0; q < nAct; q++) dC[actIdx[q]] = jacobi(actIdx[q]);
-      applyGT(yv, muv, gv);
-      if (fv) for (let k = 0; k < 3 * N; k++) Fn[k] = fv[k] + gv[k]; else Fn.set(gv);
-      if (isA) BA.solve3(Fn, Dl); else Dl.set(Fn);
-      applyGE(Dl, qE);
-      for (let a = 0; a < N; a++) rE[a] = rE0[a] - qE[a];
-      rowDotsAct(Dl, rC);
-      for (let q = 0; q < nAct; q++) { const k = actIdx[q]; rC[k] = -gapv[k] - rC[k]; }
+      csJacobi();
+      csResidual(isA, fv, rE0, yv, muv);
       const itMax = itCap > 0 ? itCap : o.pcgMax + 2 * nAct;
       let dAdV = NaN;                      // Δ·AΔ of the current iterate (kept up to date by the update loop)
       for (;;) {
@@ -1109,30 +1369,23 @@ const makeRod = (function () {
           if (clStale) buildClusters();
           for (let guard = 0; ; guard++) {
             precC();
-            let any = false;
-            if (guard < 40) for (let q = 0; q < nAct; q++) { const k = actIdx[q]; if (muv[k] <= 0 && zC[k] < 0) { actI[k] = 0; muv[k] = 0; clRemove(k); any = true; if (rowTag[k] === csCall) rowTag[k] = -csCall; } }
-            if (!any) break;
+            if (!(guard < 40 && csRelease(muv))) break;
             compactAct();
           }
-          precE(rE, zE); rz = 0;
-          for (let a = 0; a < N; a++) { pE[a] = zE[a]; rz += rE[a] * zE[a]; }
-          for (let q = 0; q < nAct; q++) { const k = actIdx[q]; pC[k] = zC[k]; rz += rC[k] * zC[k]; }
+          rz = csStartDir();
           if (rr0 < 0) rr0 = rz;
           rzFace = rz > rr0 ? rz : rr0;
           restart = false;
         }
         // the recurrence residual far above its value at the start of the face: the iteration has broken down
         if (rz > 1e10 * rzFace && rz > absTol) { ok = false; stats.diverged++; break; }
-        if (!(dAdV === dAdV)) { dAdV = 0; for (let k = 0; k < 3 * N; k++) dAdV += Dl[k] * Fn[k]; }
+        if (!(dAdV === dAdV)) dAdV = kDot(3 * N, Dl, Fn);
         const dAd = dAdV;
         let conv = rz <= pcgRelNow * pcgRelNow * Math.abs(dAd) || rz <= absTol || rz <= rel0 * rel0 * rr0;
         if (conv && gapTolNow > 0 && !(rz <= absTol)) {
           // first-order energy error of the remaining constraint residuals: Σ|λ·r| (work of the reactions on the residual
           // that the retraction and the projection will remove) must be small against the predicted decrease
-          let gs = 0;
-          for (let a = 0; a < N; a++) { const v = yv[a] * rE[a]; gs += v < 0 ? -v : v; }
-          for (let q = 0; q < nAct; q++) { const k = actIdx[q], v = muv[k] * rC[k]; gs += v < 0 ? -v : v; }
-          if (gs > gapTolNow * Math.abs(dAd)) conv = false;
+          if (kGapWork(N, yv, rE, nAct, actIdx, muv, rC) > gapTolNow * Math.abs(dAd)) conv = false;
         }
         if (!(rz === rz)) { ok = false; break; }
         if (conv || iters >= itMax) {
@@ -1140,90 +1393,35 @@ const makeRod = (function () {
           if (o.debug && dbgLog) dbgLog('    face', isA ? 'A' : 'I', 'tau', tauFac.toExponential(2), 'M', M, 'nAct', nAct, 'it', iters, 'rz0', rr0.toExponential(2), 'rz', rz.toExponential(2));
           if (dsItFirst < 0) dsItFirst = iters;
           if (iters >= itMax || adds >= o.passes || (iters === itAdd && nAct <= nAdd)) break;
-          let added = false; nmsId++; nAdd = nAct;
-          // per-vertex displacement bound: a row can be violated only if its gap is below the motion of its own vertices
-          for (let i = 0, k3 = 0; i < N; i++, k3 += 3) { const ax = Dl[k3], ay = Dl[k3 + 1], az = Dl[k3 + 2]; dmv[i] = Math.sqrt(ax * ax + ay * ay + az * az); }
-          for (let k = 0; k < M; k++) {
-            if (actI[k] || rowTag[k] === -csCall) { cdl[k] = 0; continue; }
-            const gk = gapv[k];
-            if (gk > addTol) {
-              const i = I[k], j = J[k], i1 = i + 1 === N ? 0 : i + 1, j1 = j + 1 === N ? 0 : j + 1;
-              const da = dmv[i] > dmv[i1] ? dmv[i] : dmv[i1], db = dmv[j] > dmv[j1] ? dmv[j] : dmv[j1];
-              if (gk > da + db) { cdl[k] = 0; continue; }
-            }
-            const i_ = I[k], j_ = J[k], i0 = 3 * i_, i1 = i_ + 1 === N ? 0 : i0 + 3, j0 = 3 * j_, j1 = j_ + 1 === N ? 0 : j0 + 3, u_ = R.U[k], w_ = R.V[k], a0 = 1 - u_, b0 = 1 - w_, Nr_ = R.Nr;
-            const v = -gk - (Nr_[3 * k] * (b0 * Dl[j0] + w_ * Dl[j1] - a0 * Dl[i0] - u_ * Dl[i1]) +
-              Nr_[3 * k + 1] * (b0 * Dl[j0 + 1] + w_ * Dl[j1 + 1] - a0 * Dl[i0 + 1] - u_ * Dl[i1 + 1]) +
-              Nr_[3 * k + 2] * (b0 * Dl[j0 + 2] + w_ * Dl[j1 + 2] - a0 * Dl[i0 + 2] - u_ * Dl[i1 + 2]));
-            cdl[k] = v;
-            if (v > addTol) {
-              const i = I[k], j = J[k];
-              if (nmsS[i] !== nmsId || v > nmsV[i]) { nmsS[i] = nmsId; nmsV[i] = v; }
-              if (nmsS[j] !== nmsId || v > nmsV[j]) { nmsS[j] = nmsId; nmsV[j] = v; }
-            }
-          }
-          for (let k = 0; k < M; k++) {
-            const v = cdl[k]; if (!(v > addTol)) continue;
-            let best = true;
-            for (let e = 0; e < 2 && best; e++) {
-              const c = e === 0 ? I[k] : J[k];
-              for (let d = -2; d <= 2; d++) { let q = c + d; if (q < 0) q += N; else if (q >= N) q -= N; if (nmsS[q] === nmsId && nmsV[q] > v) { best = false; break; } }
-            }
-            if (best) { actI[k] = 1; muv[k] = 0; rC[k] = v; dC[k] = jacobi(k); actIdx[nAct++] = k; added = true; rowTag[k] = csCall; }
-          }
+          nmsId++; nAdd = nAct;
+          const added = csAddRows(R, M, muv, addTol);
           if (!added) break;
           adds++; itAdd = iters; clStale = true; restart = true; continue;
         }
-        applyGT(pE, pC, gv);
-        if (isA) BA.solve3(gv, wv); else wv.set(gv);
-        applyGE(wv, qE);
-        let pSp = 0;
-        for (let a = 0; a < N; a++) pSp += pE[a] * qE[a];
-        rowDotsAct(wv, qC);
-        for (let q = 0; q < nAct; q++) { const k = actIdx[q]; pSp += pC[k] * qC[k]; }
+        const pSp = csApply(isA);
         iters++;
         if (!(pSp > 0)) { if (o.debug && dbgLog) dbgLog('    pSp<=0', pSp); if (!(pSp === pSp) || (isA && pSp < 0)) { ok = false; stats.diverged++; } break; }
         let al = rz / pSp, trunc = false;
-        for (let q = 0; q < nAct; q++) { const k = actIdx[q], pk = pC[k]; if (pk < 0 && muv[k] + al * pk < 0) { al = muv[k] > 0 ? -muv[k] / pk : 0; trunc = true; } }
-        if (al > 0) {
-          for (let a = 0; a < N; a++) { yv[a] += al * pE[a]; rE[a] -= al * qE[a]; }
-          for (let q = 0; q < nAct; q++) { const k = actIdx[q]; muv[k] += al * pC[k]; rC[k] -= al * qC[k]; }
-          let sdf = 0;
-          for (let k = 0; k < 3 * N; k++) { const a = Dl[k] + al * wv[k], b = Fn[k] + al * gv[k]; Dl[k] = a; Fn[k] = b; sdf += a * b; }
-          dAdV = sdf;
-        }
+        al = csTrunc(muv, al); trunc = csTrF;
+        if (al > 0) dAdV = kUpdate(al, N, yv, pE, rE, qE, nAct, actIdx, muv, pC, rC, qC, Dl, wv, Fn, gv);
         if (trunc && bulkLeft > 0) {
           // many rows want to leave the face: release all rows that the full CG step would pull, then restart from the multipliers
-          const af = rz / pSp - al; let cnt = 0;
-          for (let q = 0; q < nAct; q++) { const k = actIdx[q]; if (pC[k] < 0 && muv[k] + af * pC[k] < 0) cnt++; }
-          if (cnt >= 4) {
-            for (let q = 0; q < nAct; q++) { const k = actIdx[q]; if (pC[k] < 0 && muv[k] + af * pC[k] < 0) { muv[k] = 0; actI[k] = 0; clRemove(k); if (rowTag[k] === csCall) rowTag[k] = -csCall; } }
+          const af = rz / pSp - al;
+          if (csBulkCount(muv, af) >= 4) {
+            csBulkRelease(muv, af);
             compactAct(); bulkLeft--;
-            applyGT(yv, muv, gv);
-            if (fv) for (let k = 0; k < 3 * N; k++) Fn[k] = fv[k] + gv[k]; else Fn.set(gv);
-            if (isA) BA.solve3(Fn, Dl); else Dl.set(Fn);
-            applyGE(Dl, qE);
-            for (let a = 0; a < N; a++) rE[a] = rE0[a] - qE[a];
-            rowDotsAct(Dl, rC);
-            for (let q = 0; q < nAct; q++) { const k = actIdx[q]; rC[k] = -gapv[k] - rC[k]; }
+            csResidual(isA, fv, rE0, yv, muv);
             dAdV = NaN; restart = true; continue;
           }
         }
         if (trunc) {
-          let mref = 0; for (let q = 0; q < nAct; q++) { const v = muv[actIdx[q]]; if (v > mref) mref = v; }
-          mref *= 1e-14;
-          for (let q = 0; q < nAct; q++) { const k = actIdx[q]; if (pC[k] < 0 && muv[k] <= mref) { muv[k] = 0; actI[k] = 0; clRemove(k); if (rowTag[k] === csCall) rowTag[k] = -csCall; } }
+          csDropZero(muv);
           compactAct(); restart = true; continue;
         }
-        precE(rE, zE);
-        let rzn = 0;
-        for (let a = 0; a < N; a++) rzn += rE[a] * zE[a];
-        rzn += precC();
-        const be = rzn / rz; rz = rzn;
-        for (let a = 0; a < N; a++) pE[a] = zE[a] + be * pE[a];
-        for (let q = 0; q < nAct; q++) { const k = actIdx[q]; pC[k] = zC[k] + be * pC[k]; }
+        const rzn = csPrec(), be = rzn / rz; rz = rzn;
+        kNewDir(be, N, pE, zE, nAct, actIdx, pC, zC);
       }
-      let mm = 0; for (let q = 0; q < nAct; q++) { const v = muv[actIdx[q]]; if (v > mm) mm = v; }
+      const mm = csMaxMu(muv);
       if (dsOn) {
         // lag control: lagged columns that still converge fast may age longer; slow convergence asks for fresh ones
         if (dsItFirst < 0) dsItFirst = iters;
@@ -1231,7 +1429,7 @@ const makeRod = (function () {
         dsOn = false;
       }
       lastPcg = iters; lastMaxMu = mm; lastNAct = nAct; if (isA) stats.pcg += iters; else { stats.pcgI += iters; if (rel0 === 0.05) { stats.pcgEst += iters; stats.nEst++; } else if (rel0 === 0.02) { stats.pcgProj += iters; } }
-      for (let k = 0; k < 3 * N; k++) if (!(Dl[k] === Dl[k])) { ok = false; break; }
+      if (!kFinite(3 * N, Dl)) ok = false;
       return ok;
     }
     function maxDisp(v) { let mx = 0; for (let k = 0; k < 3 * N; k += 3) { const d = v[k] * v[k] + v[k + 1] * v[k + 1] + v[k + 2] * v[k + 2]; if (d > mx) mx = d; } return Math.sqrt(mx); }
@@ -1495,6 +1693,7 @@ const makeRod = (function () {
     // trial state xn = x + al·dS: exact edge retraction, projection of the second-order contact residual (minimal
     // displacements), rigid motion removed. Returns '' or the reason of failure; sets movedS, movedSumS.
     function buildTrial(al, R, sTry, tolStep) {
+      sTry = +sTry;
       const M = R.n;
       for (let k = 0; k < 3 * N; k++) xn[k] = x[k] + al * dS[k];
       let okR = retractEdges(xn);
@@ -1536,6 +1735,8 @@ const makeRod = (function () {
       if (++jamCyc === 1) jamRef = sEff; else if (jamCyc >= o.jamCycles) { if (sEff < jamRef * (1 + 2e-3)) jamFinal = true; else { jamCyc = 1; jamRef = sEff; } }
     }
 
+    const skv = new Float64Array(8);  // results of the kernels of step() (kSums, kTurn, kCommit)
+    function stWarm(Rn) { for (let k = 0; k < Rn.n; k++) Rn.mu[k] = whGet(Rn.I[k], Rn.J[k]); }
     function step() {
       if (done) { info.moved = 0; info.movedMean = 0; info.rejected = false; return info; }
       if (prepDirty) prepare();
@@ -1628,9 +1829,7 @@ const makeRod = (function () {
       else if (swelling && sTry > sEff) {
         estSkip = o.estEvery - 1;
         for (let att = 0; att < 4; att++) {
-          let viol = false;
-          const farT = HALF_PI * sTry;
-          for (let k = 0; k < M; k++) { const a = R.Aa[k]; gapv[k] = R.Dd[k] - (a >= farT ? sTry : sTry * Math.sin(a / sTry)); actI[k] = gapv[k] < 0 ? 1 : 0; muI[k] = 0; if (gapv[k] < 0) viol = true; }
+          const viol = kGapsEst(M, sTry, R.Aa, R.Dd, gapv, actI, muI);
           if (!viol && !settling) { dCon = 0; break; }
           yI.fill(0);
           const okE = conSolve(false, null, rhsE, R, yI, muI, 1e-8 * delta * delta, 1e-3 * delta, 0.05, 0);
@@ -1649,12 +1848,7 @@ const makeRod = (function () {
       // --- contact rows for sTry
       // (a residual penetration is repaired by at most a quarter of δ per step in the linear solve; the projection does the rest)
       const gFloor = growing ? -Infinity : -0.25 * delta;
-      const sameS = sTry === sEff, farT2 = HALF_PI * sTry;
-      for (let k = 0; k < M; k++) {
-        let gp;
-        if (sameS) gp = R.Dd[k] - R.Sr[k]; else { const a = R.Aa[k]; gp = R.Dd[k] - (a >= farT2 ? sTry : sTry * Math.sin(a / sTry)); }
-        if (gp < gFloor) gp = gFloor; gapv[k] = gp; actI[k] = R.mu[k] > 0 || gp < 0 ? 1 : 0; mu0[k] = R.mu[k];
-      }
+      kGaps(M, sTry, sTry === sEff, gFloor, R.Dd, R.Sr, R.Aa, R.mu, gapv, actI, mu0);
       y0.set(y);
       const addTol = 1e-4 * delta;
       // --- time step. Relaxation: one solve; a displacement above the band is scaled back onto the trust radius (a scaled
@@ -1738,8 +1932,8 @@ const makeRod = (function () {
       if (okS && freeRelax && oscScale < 1 && al > oscScale) al = oscScale;
       let accept = okS, why = okS ? '' : 'dt', predRel = Infinity, rStat = 1, fd = 0, dHd = 0, predFree = Infinity;
       if (okS) {
-        let dAd = 0, f2 = 0, F2 = 0, d2 = 0;
-        for (let k = 0; k < 3 * N; k++) { const d = Dl[k]; dS[k] = d; dAd += d * Fn[k]; fd += d * f[k]; f2 += f[k] * f[k]; F2 += Fn[k] * Fn[k]; d2 += d * d; }
+        kSums(N, Dl, dS, Fn, f, skv);
+        const dAd = skv[0], f2 = skv[2], F2 = skv[3], d2 = skv[4]; fd = skv[1];
         predRel = al * Math.abs(dAd) / (L0 * L0 * Ew + 1e-300); rStat = f2 > 0 ? Math.sqrt(F2 / f2) : 1;
         if (newtonD === newtonD) predFree = Math.abs(dAd) / (L0 * L0 * Ew + 1e-300);      // relative decrease the whole Newton step promises
         dHd = dAd - d2 / t;       // Δ·HΔ of the bending model without the viscous term
@@ -1820,12 +2014,8 @@ const makeRod = (function () {
       if (accept && !pureRepair && freeRelax && prevRelax && !oscStep && oscCool === 0 && o.oscReject > 0 && o.oscRev > 0) {
         // a trial step on which a large part of the knot would go straight back on the previous step is not taken: the
         // correction is made by the damped step of the oscillation guard (half of this displacement, its own τ)
-        let wAll = 0, wRev = 0;
-        for (let k = 0; k < 3 * N; k += 3) {
-          const ax = dPrev[k], ay = dPrev[k + 1], az = dPrev[k + 2], bx = xn[k] - x[k], by = xn[k + 1] - x[k + 1], bz = xn[k + 2] - x[k + 2];
-          const w = Math.sqrt(ax * ax + ay * ay + az * az) + Math.sqrt(bx * bx + by * by + bz * bz);
-          wAll += w; if (ax * bx + ay * by + az * bz < 0) wRev += w;
-        }
+        kTurn(N, dPrev, xn, x, skv);
+        const wAll = skv[0], wRev = skv[1];
         if (wAll > 0 && wRev > o.oscReject * wAll && (t >= tauQS || nActStep <= o.oscDense * N)) {
           accept = false; why = 'turn'; stats.osc++; stats.turns++;
           if (o.oscMode === 1) { oscScale = Math.max(o.oscMin, o.oscHalf * Math.min(oscScale, al)); oscCool = o.oscCool; }
@@ -1839,15 +2029,8 @@ const makeRod = (function () {
       }
       if (accept) {
         // ---- commit
-        let wAll = 0, wRev = 0;      // share of the path (this step + the previous one) on which a vertex turned back: the measure of G5
-        for (let k = 0; k < 3 * N; k += 3) {
-          const ax = dPrev[k], ay = dPrev[k + 1], az = dPrev[k + 2], bx = xn[k] - x[k], by = xn[k + 1] - x[k + 1], bz = xn[k + 2] - x[k + 2];
-          const w = Math.sqrt(ax * ax + ay * ay + az * az) + Math.sqrt(bx * bx + by * by + bz * bz);
-          wAll += w; if (ax * bx + ay * by + az * bz < 0) wRev += w;
-          if (!pureRepair) { dPrev[k] = bx; dPrev[k + 1] = by; dPrev[k + 2] = bz; }     // (a bare restoration of the clearance is not a step of the flow: the direction of the last one is kept)
-          x[k] = xn[k]; x[k + 1] = xn[k + 1]; x[k + 2] = xn[k + 2];
-          xw[k] = xn[k] + cen[0]; xw[k + 1] = xn[k + 1] + cen[1]; xw[k + 2] = xn[k + 2] + cen[2];
-        }
+        kCommit(N, pureRepair, dPrev, xn, x, xw, cen[0], cen[1], cen[2], skv);        // share of the path (this step + the previous one) on which a vertex turned back: the measure of G5
+        const wAll = skv[0], wRev = skv[1];
         revLast = pureRepair ? 0 : wAll > 0 ? wRev / wAll : 0;
         if (relaxOnly && EwOld > 0 && Ew / EwOld - 1 > stats.riseMax) stats.riseMax = Ew / EwOld - 1;
         if (oscStep || pureRepair) {
@@ -1878,7 +2061,7 @@ const makeRod = (function () {
         if (pureRepair) { y.set(y0); for (let k = 0; k < M; k++) R.mu[k] = mu0[k]; }     // the multipliers of the step that was not taken are dropped
         whBuild(R);
         const Rn = RB; RB = RA; RA = Rn; rowsVer++;
-        if (whUsed) for (let k = 0; k < Rn.n; k++) Rn.mu[k] = whGet(Rn.I[k], Rn.J[k]);
+        if (whUsed) stWarm(Rn);
         if (sTry > sEff) { jamProbes = 0; g = Math.min(o.swellMax, g * 1.5); if (estSkip > 0) g = Math.min(g, gEstOk); kktBest = Infinity; haveBest = false; sinceBest = 0; }
         sEff = sTry; dAll = scDAll; dFar = scDFar; minClear = scClear; nActLast = nActStep;
         // the multipliers are static (usable for the geometric stiffness) when they nearly balance the bending force
@@ -2094,6 +2277,47 @@ const makeRod = (function () {
     };
     return rod;
   }
+  // makeRod.prewarm(): two small synthetic trefoils driven through every phase of a run (edge equalisation, swelling,
+  // contacts, rest test, a travelling stiffness window, an external force, a thinner and a thicker target): 414 steps, about
+  // 1.5 s of processor time and 1.0–1.5 s of wall clock in a cold page or worker (measured under Node 22 on a shared machine).
+  // It moves nothing that a later engine can see: its only effect is that V8 has compiled the hot code — and has compiled it
+  // for "more than one instance" (two engines are made on purpose) — before the user's first run. Call it when idle
+  // (requestIdleCallback, the start of a worker), not inside a user gesture. Deterministic; returns the number of steps
+  // (414 with the arithmetic of V8); never throws (−1 if a step failed: the page loses nothing but the warm-up). The work
+  // is done once per page or worker: every later call returns the same number at once.
+  let prewarmSteps = 0;
+  makeRod.prewarm = function () {
+    if (prewarmSteps !== 0) return prewarmSteps;
+    let steps = 0;
+    try {
+      for (let rep = 0; rep < 2; rep++) {
+        const N = rep === 0 ? 120 : 150, x = new Float64Array(3 * N); let per = 0;
+        for (let i = 0; i < N; i++) { const t = 2 * PI * i / N, r = 2 + Math.cos(3 * t); x[3 * i] = r * Math.cos(2 * t); x[3 * i + 1] = r * Math.sin(2 * t); x[3 * i + 2] = 0.9 * Math.sin(3 * t); }
+        for (let i = 0; i < N; i++) { const j = (i + 1) % N, dx = x[3 * j] - x[3 * i], dy = x[3 * j + 1] - x[3 * i + 1], dz = x[3 * j + 2] - x[3 * i + 2]; per += Math.sqrt(dx * dx + dy * dy + dz * dz); }
+        const s = per / (rep === 0 ? 21 : 24), rod = makeRod({ x: x, sTarget: s }), K = new Float64Array(N), F = new Float64Array(3 * N);
+        const run = function (n) { for (let k = 0; k < n && !rod.done; k++) { rod.step(); steps++; } };
+        run(220);
+        for (let q = 0; q < 40; q++) {                // a stiffness window ×1e4 travelling along the rod
+          for (let i = 0; i < N; i++) { let d = i - 3 * q; d -= N * Math.round(d / N); K[i] = Math.exp(Math.log(1e4) * Math.exp(-d * d / 8)); }
+          rod.setStiffMul(K); rod.step(); steps++;
+        }
+        rod.setStiffMul(null); run(60);
+        for (let q = 0; q < 30; q++) {                // an external force: mild inflation from the centroid
+          const xs = rod.x; let cx = 0, cy = 0, cz = 0;
+          for (let i = 0; i < N; i++) { cx += xs[3 * i]; cy += xs[3 * i + 1]; cz += xs[3 * i + 2]; }
+          cx /= N; cy /= N; cz /= N;
+          const a = 2 * Math.pow(2 * PI / N, 3) * rod.L0 / s;
+          for (let i = 0; i < N; i++) { F[3 * i] = a * (xs[3 * i] - cx); F[3 * i + 1] = a * (xs[3 * i + 1] - cy); F[3 * i + 2] = a * (xs[3 * i + 2] - cz); }
+          rod.setExt(F); rod.step(); steps++;
+        }
+        rod.setExt(null); run(60);
+        rod.setTarget(0.7 * s); run(40);
+        rod.setTarget(1.12 * s); run(60);
+      }
+    } catch (e) { steps = -1; }
+    prewarmSteps = steps;
+    return steps;
+  };
   return makeRod;
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = { name: 'rod', makeRod };

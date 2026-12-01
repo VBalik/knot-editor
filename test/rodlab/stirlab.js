@@ -129,13 +129,17 @@ function runRepel(ctx, cfg, wave) {
   const amp = cfg.amp === undefined ? 10 : cfg.amp, c = (cfg.core === undefined ? 1 : cfg.core) * ctx.s, a0 = cfg.a0 === undefined ? 3 : cfg.a0, F = ctx.F || (ctx.F = new Float64Array(3 * N));
   let steps = cfg.steps || 600, K = null, cen = null, sig = 0, W = 0, speed = 0, dir = 1, off = 0, mul = 1;
   if (wave) { mul = cfg.mul === undefined ? 1e4 : cfg.mul; sig = Math.max(1.5, (cfg.width === undefined ? 0.01 : cfg.width) * N); W = cfg.waves || 1; speed = cfg.speed || 0.1; dir = cfg.dir === -1 ? -1 : 1; off = (cfg.offset || 0) * N; steps = Math.ceil((cfg.travel === undefined ? 1 / W : cfg.travel) * N / speed); K = new Float64Array(N); cen = new Array(W); }
-  const rc = cfg.rc ? cfg.rc * Math.max(L0, ctx.s) : 0, skin = rc ? Math.max(2 * L0, 0.15 * rc) : 0, P = rc ? (ctx.P || (ctx.P = { ij: new Int32Array(1 << 16), n: 0, builds: 0 })) : null; let acc = Infinity, pairsSum = 0;
+  // радиус действия: rc (в max(L0, s)) и, если задано rcRg, не меньше доли rcRg радиуса инерции узла — плотному клубку хватает
+  // короткого радиуса (и шаги дешевле), раскрытую петлю с зацепом раздвигает только дальнодействие; пересчитывается при сборке списка
+  const rc0 = cfg.rc ? cfg.rc * Math.max(L0, ctx.s) : 0, rcRg = cfg.rcRg || 0; let rc = rc0, skin = rc ? Math.max(2 * L0, 0.15 * rc) : 0;
+  const P = rc ? (ctx.P || (ctx.P = { ij: new Int32Array(1 << 16), n: 0, builds: 0 })) : null; let acc = Infinity, pairsSum = 0, rcSum = 0;
+  const gyr = function (x) { let cx = 0, cy = 0, cz = 0, r2 = 0; for (let i = 0; i < N; i++) { cx += x[3 * i]; cy += x[3 * i + 1]; cz += x[3 * i + 2]; } cx /= N; cy /= N; cz /= N; for (let i = 0; i < N; i++) { const a = x[3 * i] - cx, b = x[3 * i + 1] - cy, c2 = x[3 * i + 2] - cz; r2 += a * a + b * b + c2 * c2; } return Math.sqrt(r2 / N); };
   const x0 = Float64Array.from(rod.x); let k = 0, rej = 0, loose = false; const trace = [];
   // выход: Ê под силой ниже exitE (окружность) или ниже доли exitFrac от Ê покоя до Stir (почти развязан — хвост снимет P)
   const exitE = Math.max(cfg.exitE || 2.5, (cfg.exitFrac || 0) * (ctx.Erest || lab.normE(x0)));
   for (; k < steps && !out(ctx); k++) {
     if (wave) { for (let w = 0; w < W; w++) cen[w] = off + w * N / W + dir * k * speed; waveProfile(K, N, cen, sig, mul); rod.setStiffMul(K); }
-    if (rc) { if (acc > 0.5 * skin) { repelListBuild(rod.x, N, rc + skin, a0, P); acc = 0; } repelForceList(rod.x, N, L0, c, rc, amp, F, P); pairsSum += P.n; }
+    if (rc0) { if (acc > 0.5 * skin) { if (rcRg) { rc = Math.max(rc0, rcRg * gyr(rod.x)); skin = Math.max(2 * L0, 0.15 * rc); } repelListBuild(rod.x, N, rc + skin, a0, P); acc = 0; } repelForceList(rod.x, N, L0, c, rc, amp, F, P); pairsSum += P.n; rcSum += rc / L0; }
     else repelForce(rod.x, N, L0, c, a0, amp, F);
     rod.setExt(F);
     const i = rod.step(); if (i.rejected) rej++; else acc += i.moved;
@@ -146,7 +150,7 @@ function runRepel(ctx, cfg, wave) {
   if (wave) rod.setStiffMul(null);
   ctx.steps += k; ctx.lastShift = shiftR(x0, rod.x);
   const r = { drvSteps: k, rej: rej, shiftR: ctx.lastShift, Edrv: +lab.normE(rod.x).toFixed(3), loose: loose }; if (cfg.trace) r.trace = trace;
-  if (rc && k) { r.pairs = Math.round(pairsSum / k); r.builds = P.builds; P.builds = 0; }
+  if (rc0 && k) { r.pairs = Math.round(pairsSum / k); r.builds = P.builds; P.builds = 0; r.rcMean = +(rcSum / k).toFixed(1); }
   return r;
 }
 
