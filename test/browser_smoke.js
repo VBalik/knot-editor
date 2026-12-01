@@ -1,4 +1,4 @@
-// browser_smoke.js — дымовой тест кнопок Stir 1 / Stir 2 / Stir 3 в настоящем браузере (Playwright + Chromium, WebGL программный; 5.01-exp).
+// browser_smoke.js — дымовой тест кнопок Stir 1 / Stir 2 / Stir 3 в настоящем браузере (Playwright + Chromium, WebGL программный; 5.01-exp, дополнен в 5.02-exp).
 // НЕ через harness.js:   node test/browser_smoke.js        (страница — index.html; BS_PAGE=<файл> — другая; нужен пакет playwright с Chromium:
 // в облачной сессии он установлен заранее, на Mac — npm i playwright). Копия страницы с локальным three.js и снимки — в test/out/browser_smoke/.
 // Шаги: загрузка → трилистник → Physics → финал → три кнопки видны и не горят → Stir 2 (горит, статус называет Stir 2, шаги идут) →
@@ -10,7 +10,7 @@ const path=require('path'), fs=require('fs');
 const { chromium }=require('playwright');
 const ROOT=path.resolve(__dirname, '..'), DIR=path.join(ROOT, 'test/out/browser_smoke');
 const SRC=process.env.BS_PAGE? path.resolve(process.env.BS_PAGE) : path.join(ROOT, 'index.html'), COPY=path.join(DIR, 'page.html');
-const FIELDS=['s2n','s2a','s2z','s2w','s2v','s2b','s2l','s3n','s3a','s3w','s3v','s3l'];   // поля полосы отладки в порядке разметки
+const FIELDS=['s2n','s2a','s2z','s2w','s2v','s2b','s2l','s3n','s3a','s3w','s3v','s3b','s3l'];   // поля полосы отладки в порядке разметки
 fs.mkdirSync(DIR, {recursive:true});
 const sleep=ms=>new Promise(r=>setTimeout(r, ms));
 (async ()=>{
@@ -44,7 +44,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     const strip=await page.evaluate(()=>{ const s=document.getElementById('stirDbg'), r=s.getBoundingClientRect(); return {text:s.textContent.replace(/\s+/g,' ').trim().slice(0,80), h:Math.round(r.height), w:Math.round(r.width), title:(s.title||'').slice(0,50)}; });
     out.steps.load={tag:await page.evaluate(()=>window.__buildTag), buttons:b0, fields, strip, cfg:await page.evaluate(()=>window.__stirCfg())};
     C.loadButtonsHidden=vis(b0)==='000' && lit(b0)==='000' && b0.map(q=>q.text).join('|')==='Stir 1|Stir 2|Stir 3';
-    C.debugFields=fields.every(f=>!f.missing && f.type==='number' && f.vis && f.title.length>10) && fields.map(f=>f.value).join(',')==='4,10,0,0.05,0.25,1,40,3,10000,0.04,0.1,6' && /Stir debug/.test(strip.text) && /temporary/i.test(strip.text) && /Temporary/.test(strip.title);
+    C.debugFields=fields.every(f=>!f.missing && f.type==='number' && f.vis && f.title.length>10) && fields.map(f=>f.value).join(',')==='4,10,0,0.05,0.25,1,40,3,10000,0.04,0.1,0,6' && /Stir debug/.test(strip.text) && /temporary/i.test(strip.text) && /Temporary/.test(strip.title);
     // --- трилистник → Physics → финал
     await setField('msN', 2); const built=await page.evaluate(()=>{ const b=document.querySelector('button.ex[data-knot="trefoil"]'); b.click(); return {crossings:crossings.length, det:knotDet, N, status:document.getElementById('status').textContent}; });   // пресеты в этой сборке скрыты стилем (display:none) — нажатие через DOM, как в прежних проверках
     out.steps.built=built; await sleep(300); await page.click('#play');
@@ -60,7 +60,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     C.stir2Lit=s2.ok && lit(b2)==='010' && vis(b2)==='111' && st2a.running && st2a.stir && st2a.pears===4 && st2a.ext && !st2a.mul && st2a.play==='Stop';
     C.stir2StepsAdvance=st2b.i>st2a.i && st2a.i>=0;
     // --- Stir 3: горят обе
-    await page.click('#stir3'); const s23=await waitStatus(/^S \(Stir 2\+3: 4 pears on self-repulsion \+ 3 stiff waves ×10000\) · round 1/, 20000); const b23=await btns();
+    await page.click('#stir3'); const s23=await waitStatus(/^S \(Stir 2\+3: 4 pears \+ 3 stiff waves ×10000 on self-repulsion\) · round 1/, 20000); const b23=await btns();
     const st23=await page.evaluate(()=>({w3:_sw? _sw.w3.length : -1, pears:_sw? _sw.pears.length : -1, mul:!!_rodMul, ext:!!_rodExt, dbg:window.__stirDbg().lit}));
     out.steps.stir23={status:s23.s, buttons:b23, st:st23}; C.stir23BothLit=s23.ok && lit(b23)==='011' && st23.w3===3 && st23.pears===4 && st23.mul && st23.ext;
     // снимки с двумя горящими кнопками: панель 3D с полосой отладки и всё окно
@@ -107,14 +107,31 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     await setField('s2b', 0); await page.click('#stir2'); const sB=await waitStatus(/^S \(Stir 2: 4 pears\) · round \d+/, 20000);
     const stB=await page.evaluate(()=>({ext:!!_rodExt, mul:!!_rodMul, kind:_rpKind, pears:_sw? _sw.pears.length : -1})); await page.click('#play'); const sBc=await status(); await setField('s2b', 1);
     out.steps.noBackground={status:sB.s, st:stB, cancelled:sBc}; C.pearsWithoutBackground=sB.ok && stB.ext && !stB.mul && stB.kind===2 && stB.pears===4 && /^S cancelled/.test(sBc);
+    // --- 5.02-exp: волны Stir 3 под самоотталкиванием (bg 1): статус называет фон, сила включена; Stop — отмена
+    await setField('s3b', 1); await page.click('#stir3'); const sG=await waitStatus(/^S \(Stir 3: 3 stiff waves ×10000 on self-repulsion\) · round \d+/, 20000);
+    const stG=await page.evaluate(()=>({ext:!!_rodExt, mul:!!_rodMul, kind:_rpKind, w3:_sw? _sw.w3.length : -1})); await page.click('#play'); const sGc=await status(); await setField('s3b', 0);
+    out.steps.stir3Background={status:sG.s, st:stG, cancelled:sGc}; C.stir3OnSelfRepulsion=sG.ok && stG.ext && stG.mul && stG.kind===1 && stG.w3===3 && /^S cancelled/.test(sGc);
+    // --- 5.02-exp (наблюдение владельца в 5.01-exp: «после Stir 3 по кругу тривиального узла бежит волна»): раунд Stir 3 на уже распутанном узле кончается сам — «тень» нити без самопересечений
+    const unk=await page.evaluate(()=>{ let s=4711; const rnd=()=>{ s=(Math.imul(s,1103515245)+12345)&0x7fffffff; return s/0x7fffffff; };
+      const wig=(K)=>{ const A=[], B=[]; for(let k=1;k<=K;k++){ const w=0.8/Math.pow(k,0.55); A.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); B.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); }
+        const M=900, pts=[]; for(let i=0;i<M;i++){ const t=2*Math.PI*i/M; let x=Math.cos(t), y=Math.sin(t); for(let k=1;k<=K;k++){ x+=A[k-1][0]*Math.cos(k*t+A[k-1][1]); y+=B[k-1][0]*Math.cos(k*t+B[k-1][1]); } pts.push({x,y}); } return pts; };
+      document.getElementById('clear').onclick(); let best=null;
+      for(let K=3;K<=12;K++){ s=4711; raw=fitToCanvas(wig(K), 0.92, true); closedCurve=false; drawing=false; finishCurve(true, true); const nc=crossings.length; if(!best || Math.abs(nc-14)<Math.abs(best.nc-14)) best={K, nc}; }
+      s=4711; raw=fitToCanvas(wig(best.K), 0.92, true); closedCurve=false; drawing=false; finishCurve(true, false);
+      for(const c of crossings){ c.over=(c.sA<c.sB)? 'A':'B'; c.pending=false; } updateCrossInfo(); updateKnotType(); return {nc:crossings.length, det:knotDet, isUnknot}; });   // нисходящая диаграмма — заведомо тривиальный узел (как в test/unknot.js)
+    await sleep(300); await page.click('#play'); const pU=await waitStatus(/^P done/, 180000); const eU=await page.evaluate(()=>({E:normE(), free:shadowFree()}));
+    await setField('s3v', 0.1); await page.click('#stir3'); const sU=await waitStatus(/^P done \(round \d+ after S\)/, 60000); const mU=/\(Stir 3\) (untangled|loosened) the knot \((\d+) steps\)/.exec(sU.s);
+    const stU=await page.evaluate(()=>({stir:!!_stir, running, mul:!!_rodMul, ext:!!_rodExt, E:normE()})); const bU=await btns();
+    out.steps.stir3OnUnknot={knot:unk, physics:pU.s.slice(0,90), before:eU, status:sU.s, ms:sU.ms, steps:mU? +mU[2] : null, st:stU, buttons:bU};
+    C.stir3EndsOnUntangledKnot=unk.isUnknot && pU.ok && eU.free===true && sU.ok && !!mU && +mU[2]<=200 && !stU.stir && !stU.running && !stU.mul && !stU.ext && stU.E<1.05 && lit(bU)==='000' && vis(bU)==='111';
     // --- изменённое значение переживает перезагрузку
     await setField('s2n', 6); await setField('s3a', 2500); await setField('s2w', 7);   // 7 — вне пределов: поле и значение встают на 0.5
     const beforeReload=await page.evaluate(()=>({cfg:window.__stirCfg(), s2w:document.getElementById('s2w').value, ls:JSON.parse(localStorage.getItem('knotEditorSettings')||'{}')}));
     await page.reload(); await page.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(600);
     const afterReload=await page.evaluate(F=>({cfg:window.__stirCfg(), vals:F.map(id=>document.getElementById(id).value), msN:document.getElementById('msN').value}), FIELDS);
     out.steps.reload={before:beforeReload, after:afterReload};
-    C.settingsSurviveReload=beforeReload.cfg.s2n===6 && beforeReload.cfg.s3a===2500 && beforeReload.cfg.s2w===0.5 && beforeReload.s2w==='0.5' && beforeReload.ls.s2n===6 && afterReload.cfg.s2n===6 && afterReload.cfg.s3a===2500 && afterReload.cfg.s2w===0.5 && afterReload.cfg.s2v===0.02 && afterReload.cfg.s3v===0.05 &&
-      afterReload.vals.join(',')==='6,10,0,0.5,0.02,1,40,3,2500,0.04,0.05,6' && afterReload.msN==='2';
+    C.settingsSurviveReload=beforeReload.cfg.s2n===6 && beforeReload.cfg.s3a===2500 && beforeReload.cfg.s2w===0.5 && beforeReload.s2w==='0.5' && beforeReload.ls.s2n===6 && afterReload.cfg.s2n===6 && afterReload.cfg.s3a===2500 && afterReload.cfg.s2w===0.5 && afterReload.cfg.s2v===0.02 && afterReload.cfg.s3v===0.1 &&
+      afterReload.vals.join(',')==='6,10,0,0.5,0.02,1,40,3,2500,0.04,0.1,0,6' && afterReload.msN==='2';
     await page.evaluate(()=>{ try{ localStorage.removeItem('knotEditorSettings'); }catch(e){} });
   }catch(e){ out.error=String(e && e.stack || e).slice(0,1500); try{ await page.screenshot({path:path.join(DIR, 'fail.png')}); }catch(_){} }
   // страница после каждого конца счёта молча шлёт телеметрию дев-серверу http://127.0.0.1:8742 (serve.py); здесь он не запущен, и браузер пишет в консоль
@@ -122,7 +139,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
   const errs=log.console.filter(m=>m.type==='error'), teleFail=log.failed.filter(u=>/127\.0\.0\.1:8742\/save-telemetry/.test(u)).length, teleErr=errs.filter(m=>/Failed to load resource: net::ERR_CONNECTION_REFUSED/.test(m.text)).length;
   out.errors={console:errs.length, telemetryServerRefused:teleErr, failedTelemetryRequests:teleFail, other:errs.filter(m=>!/Failed to load resource: net::ERR_CONNECTION_REFUSED/.test(m.text)), otherFailed:log.failed.filter(u=>!/127\.0\.0\.1:8742\/save-telemetry/.test(u)), warnings:log.console.filter(m=>m.type==='warning').length};
   out.log=log; C.noErrors=!out.error && log.pageErrors.length===0 && log.dialogs.length===0 && out.errors.other.length===0 && out.errors.otherFailed.length===0 && teleErr<=teleFail;
-  out.ok=Object.values(C).length>=16 && Object.values(C).every(Boolean);
+  out.ok=Object.values(C).length>=19 && Object.values(C).every(Boolean);
   await browser.close();
   console.log(JSON.stringify(out));
 })().catch(e=>{ console.error('SMOKE ERROR', e && e.stack || e); process.exit(1); });

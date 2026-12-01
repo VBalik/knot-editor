@@ -2157,10 +2157,11 @@ const makeRod = (function () {
         // A driven phase is ended by the caller only. Its steps are not judged by the energy, so a rejection means that the
         // trial could not be built (projection, anti-tunnelling bound, clearance): the trust radius shrinks as usual but
         // not below 1e-6 of its cap, and after extRej rejections in a row the force itself is taken back (×1/4 per further
-        // rejection, down to nothing — an ordinary relaxation step); accepted steps bring it back (×2 per step). A force
-        // that was taken back to exactly nothing comes back from 1/1024: twice nothing is nothing, and before 5.01 a force
-        // lost this way stayed lost until the caller took it off (a Stir round then ran on without its self-repulsion).
-        if (accept) { drvRej = 0; if (extBack < 1) { extBack = extBack > 0 ? Math.min(1, 2 * extBack) : 1 / 1024; prepDirty = true; } }
+        // rejection, down to nothing — an ordinary relaxation step); accepted steps bring it back (×2 per step, and never
+        // from less than 1/1024). Before 5.01 twice nothing was nothing: a force taken back to exactly zero stayed lost
+        // until the caller took it off (a Stir round then ran on without its self-repulsion); and a force taken back
+        // almost to zero needed some 40 accepted steps to return, most of them practically without it (5.02).
+        if (accept) { drvRej = 0; if (extBack < 1) { extBack = Math.min(1, Math.max(1 / 1024, 2 * extBack)); prepDirty = true; } }
         else {
           drvRej++;
           if (drvRej >= o.extRej) { extBack = extBack > 1e-12 ? 0.25 * extBack : 0; prepDirty = true; }
