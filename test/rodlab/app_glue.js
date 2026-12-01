@@ -1,5 +1,5 @@
 // app_glue.js — поведение клея ядра ROD в приложении (стенд):
-//   cd test && KNOT_PAGE=index.rod.html node harness.js rodlab/app_glue.js
+//   cd test && node harness.js rodlab/app_glue.js
 // Разделы (AG_ONLY=cap,rest,live,stale,pause,stircancel,stirfull,animate,error,jam,notes,stirerr,keys,draw — выбрать; jam: AG_JAM_KNOT=trefoil|rN, AG_JAM_TC=<thickCoef, 80>):
 //   cap        — страховочный предел шагов кончает попытку честной пометкой
 //   rest       — Physics из покоя: почти пустой запуск, та же форма и длина нити

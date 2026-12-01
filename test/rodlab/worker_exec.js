@@ -1,5 +1,5 @@
 // worker_exec.js — исполнение цикла воркера на стенде (обычные тесты исходник воркера только разбирают):
-//   cd test && KNOT_PAGE=index.rod.html node harness.js rodlab/worker_exec.js
+//   cd test && node harness.js rodlab/worker_exec.js
 // Собирает настоящий исходник воркера (заглушки + текст страницы + main), выполняет его в отдельном контексте vm с
 // поддельными self / importScripts / postMessage и шлёт сообщения протокола:
 //   1) 'run' с диаграммой (узел WX_KNOT: trefoil | rN, по умолчанию r12) → ждём 'alive', 'progress' (по времени), 'done';

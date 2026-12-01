@@ -8,7 +8,7 @@
 // на тех же кривых дают определители до 10^16.
 //
 // Успех = настоящая окружность: разброс радиусов < UK_RAD и толщина вдоль наименьшей главной оси < UK_FLAT.
-// Параметры: UK_N (узлов), UK_C (пересечений), UK_SEED0, UK_STIR (попыток Stir), UK_BUD (шагов на попытку),
+// Параметры: UK_N (узлов), UK_C (пересечений), UK_SEED0, UK_STIR (попыток Stir), UK_BUD (шагов на попытку), UK_SAVE=<префикс> (застрявшие формы → <префикс>_k<узел>_t<попытка>.json),
 //            UK_THICK/UK_REP/UK_BEND (ползунки), UK_VERBOSE=1 (ход прогона)
 (async ()=>{ const fs=__require('fs'); if(process.env.HK_ANN) window.__ann=JSON.parse(process.env.HK_ANN);   // лаборатория отжига (annApply в index.html)
  const H=global.__H; window.__noAutoSave=true; window.__noWorkers=true; window.__noAutoThick=true;
@@ -102,6 +102,7 @@
         if(!o.running || st>=BUD) break; }
       const r=roundness(), cc=crossings3D(), d3=_detRobust(3);
       rec.tries.push({at:attempt, steps:st, settled:!o.running, cross:cc, rad:r.rad, flat:r.flat, det3d:d3, quietBy:(typeof _dbgQuietBy==="undefined"?"":_dbgQuietBy), note:(_runNote||"").slice(0,80), status:H.dbg().status.slice(0,140)});
+      if(process.env.UK_SAVE && !isCircle()) fs.writeFileSync(process.env.UK_SAVE+'_k'+q+'_t'+attempt+'.json', JSON.stringify({name:'unknot_k'+q, N, L0, thick:thickCoef, ratio:+(N*L0/sNominal()).toFixed(3), verts:verts.map(v=>[v.x,v.y,v.z])}));   // 4.39-exp: застрявшая (не окружность) форма попытки — для опытов в rodlab
       if(isCircle()){ done=true; break; }
       if(attempt===NSTIR) break;
       if(H.running()) H.play();

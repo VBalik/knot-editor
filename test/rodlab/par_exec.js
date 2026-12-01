@@ -1,6 +1,6 @@
 // par_exec.js — параллельная серия целиком на стенде: главный поток (parStart → parLaunch → parMessage → parFinish) и
 // НАСТОЯЩИЙ исходник воркера, исполняемый в контекстах vm вместо Web Worker (все в одном потоке Node, по очереди):
-//   cd test && KNOT_PAGE=index.rod.html node harness.js rodlab/par_exec.js
+//   cd test && node harness.js rodlab/par_exec.js
 // Проверяет протокол run/alive/progress/done в обе стороны, статус параллельной серии, выбор лучшей попытки, итог.
 // Две серии подряд: (A) толщина PX_THICK (5 — у трилистника она же автоматическая) и (B) толщина PX_THICK2 (8), НЕ равная автоматической:
 // внутри каждого воркера читаются thickCoef и sNominal()/unitLen() — воркер обязан считать с толщиной из сообщения, а не с той,

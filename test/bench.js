@@ -4,7 +4,11 @@
 // STEPS=1500 FULL=0 KNOTS=trefoil,rand30,rand60 node harness.js bench.js   (KNOT_PAGE=… — другой файл; NOWASM=1 — JS-путь ядра пар, 3.2)
 // ЭТАЛОН ЗАВИСИТ ОТ ВЕРСИИ NODE: Math.pow/exp/sin и т. п. в разных V8 расходятся в последних битах, за 1500 шагов хэш траектории другой при той же физике
 // (проверено облачной сессией 2026-09-15: v3.7, v3.8, v3.9 и NOWASM=1 на Node 22 дают одну и ту же тройку). Эталоны — по главной версии Node, только для STEPS=1500.
-(async ()=>{ const REF_HASH={ // 26: эталон Air (Node v26.8.1) снят 4.17 — физика серии изменилась (волны отжига в Physics), пересчитать на Air: hashMatch null до этого
+// 4.39-exp: ФИЗИКА ПОСТРОЕНА ЗАНОВО (ядро ROD). Эталон новой физики — REF_ROD (страница по умолчанию); REF_HASH — прежняя физика,
+// она осталась в странице только для сравнения: PHYS=old node harness.js bench.js. Ядро ROD детерминировано (ни Math.random, ни времени),
+// узлы bench приходят в покой раньше 1500 шагов (трилистник — около 110 шагов, rand30 и rand60 — 500–700), хэш берётся с покоящейся формы.
+(async ()=>{ const REF_ROD={ 22:{trefoil:-1549354654, rand30:-1466413163, rand60:-756499852} };   // облако Claude Code, Node v22.23.5, 4.39-exp; для Node 26 (Air) эталона нет — hashMatch null, снять на Air
+  const REF_HASH={ // 26: эталон Air (Node v26.8.1) снят 4.17 — физика серии изменилась (волны отжига в Physics), пересчитать на Air: hashMatch null до этого
                    22:{trefoil:1554812379, rand30:1263256446, rand60:-1908973189} };   // облако Claude Code, Node v22.22.2, 4.38-exp (терпение отжига и сторож замирания меняют траекторию; 4.18–4.37: 1784076471, 599538315, 313950817) (4.30-exp: отжиг возвращён, эталоны прежние; 4.29-exp без отжига давал 1606125275, 1134526189, -426057462; 4.17: -1230814549, 2101400752, 1283745663; до 4.17: 348751188, 1089954128, -1041345001)
   const H=global.__H; window.__noAutoSave=true; const out={}; if(process.env.NOWASM) window.__noWasm=true;
   out.wasm0=window.__wasm? window.__wasm() : null;
@@ -23,7 +27,8 @@
       if(FULL && o.running){ const t1=Date.now(); let s2=st; while(s2<200000){ o=H.step(200); s2+=200; if(!o.running) break; } r.full={steps:s2, sec:+((Date.now()-t1+ms)/1000).toFixed(1), settled:!o.running, E:+_ePrev.toPrecision(7), det:_detRobust(3), status:H.dbg().status.slice(0,80)}; }
       return r; });
     out[name]=rec; console.error(name, JSON.stringify(rec)); }
-  { const major=+process.versions.node.split('.')[0], ref=STEPS===1500? REF_HASH[major] : null;
+  { const major=+process.versions.node.split('.')[0], rodEng=(typeof PHYS_ENGINE!=='undefined' && PHYS_ENGINE==='rod'), ref=STEPS===1500? (rodEng? REF_ROD : REF_HASH)[major] : null;
+    out.engine=rodEng? 'rod' : 'old';
     out.node=process.version;
     if(ref){ const bad=KNOTS.filter(k=>ref[k]!==undefined && out[k] && out[k].hash!==ref[k]); out.hashMatch=bad.length===0; if(bad.length) out.hashMismatch=bad.map(k=>({knot:k, expected:ref[k], got:out[k].hash})); }
     else out.hashMatch=null;   // для этой версии Node или STEPS эталона нет: сравнивать только между версиями страницы на одной машине

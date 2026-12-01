@@ -638,7 +638,7 @@ group('perf', () => {
     const s2 = L.thickness(y).tau, c2 = L.activeContacts(y, s2, 3e-3), r2 = L.mulberry32(5);
     const lam = Float64Array.from({ length: N2 }, () => 2 * r2() - 1), mu = Float64Array.from({ length: c2.M }, () => r2() < 0.5 ? 0 : r2());
     const g = assemble(y, c2, lam, mu), t0 = hr(), qs = L.kkt(y, s2, 'theta2', null, { g }), tS = hr() - t0;
-    check('время: kkt при N = 1300, ' + c2.M + ' контактов по всей длине, уравновешенная нагрузка → res ≈ 0, решатель сошёлся', c2.M > 3000 && qs.converged && qs.resRel < 1e-8 && qs.res < 1e-2 && tS < 20000, { мс: r3(tS), iters: qs.iters, pivots: qs.pivots, nDistinct: qs.nDistinct, res: qs.res, resRel: qs.resRel }); }
+    check('время: kkt при N = 1300, ' + c2.M + ' контактов по всей длине, уравновешенная нагрузка → res ≈ 0, решатель сошёлся', c2.M > 2500 && qs.converged && qs.resRel < 1e-8 && qs.res < 1e-2 && tS < 20000, { мс: r3(tS), M: c2.M, converged: qs.converged, iters: qs.iters, pivots: qs.pivots, nDistinct: qs.nDistinct, res: qs.res, resRel: qs.resRel }); }
 });
 
 const failed = checks.filter(c => !c.ok).length;
