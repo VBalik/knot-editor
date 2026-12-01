@@ -74,8 +74,10 @@
     H.play(); out.physics.stopped=!H.running(); }
   // пауза серии: клик по окну не применяется (форма попытки цела), ▶ продолжает серию с той же попытки, все 3 слота заполнены
   { H.el('clear').onclick(); if(H.running()) H.play(); H.clickPreset('trefoil'); H.set({ms:3}); H.play();
-    let st=0; while(_msEnergies.length<1 && H.running() && st<60000){ H.step(100); st+=100; }
-    H.step(300); const before=verts.map(v=>v.clone()), N0=N, L00=L0; H.play();   // середина попытки 2 — пауза
+    const fine=(typeof PHYS_ENGINE!=='undefined' && PHYS_ENGINE==='rod');   // 4.39-exp: у ядра ROD попытка трилистника ~100 шагов (у прежней физики ~1000) — шагать мелко, чтобы пауза попала в середину попытки 2
+    let st=0; while(_msEnergies.length<1 && H.running() && st<60000){ const q=fine? 5 : 100; H.step(q); st+=q; }
+    if(fine){ let g=0; while(H.running() && _msRound===1 && stepCounter<20 && g++<100) H.step(2); } else H.step(300);
+    const before=verts.map(v=>v.clone()), N0=N, L00=L0; H.play();   // середина попытки 2 — пауза
     const w1=_msWins.find(w=>w.k===1), ok=msSelect(w1);
     const maxd=(a,b)=>{ if(a.length!==b.length) return Infinity; let m=0; for(let i=0;i<a.length;i++) m=Math.max(m, a[i].distanceTo(b[i])); return m; };
     out.pause={paused:_msPaused, running:H.running(), round:_msRound, energies:_msEnergies.length, selRet:ok, sel:_msSel? _msSel.k : null, N:[N0,N], shapeKept:maxd(verts,before), L0Kept:L0===L00, shownVar:_msShown? _msShown.k : null};

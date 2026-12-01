@@ -15,5 +15,7 @@
     out.hasWasmB64=/const WASM_B64='[A-Za-z0-9+\/=]{500,}';/.test(full); out.hasPairPass=/_waPair=r\.instance\.exports\.pairPass/.test(full) && /E=_waPair\(n, needGrad\?1:0, hasKR,/.test(full);   // 3.2: модуль и его вызов — внутри исходника воркера
     out.hasWaAwait=/self\.__noWasm=!!m\.noWasm; await _waInit\(\);/.test(src);
     out.helpersOk=helpers.every(h=>out.helpers[h]) && out.hasWasmB64 && out.hasPairPass && out.hasWaAwait;
+    // 4.39-exp: метки ядра ROD (справочно, в helpersOk не входят — у страницы без ядра они false): блок makeRod внутри исходника воркера, клей создаёт ядро, прогресс воркера — по времени
+    out.hasRod=/const makeRod=\(function\(\)\{ "use strict";/.test(full) && /_rod=makeRod\(/.test(full); out.hasTimePost=/performance\.now\(\)-tP>=gap/.test(src);
   }catch(e){ out.fullErr=e.message; }
   return out; })()

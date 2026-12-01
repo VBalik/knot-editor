@@ -30,6 +30,9 @@ function makeCtx2d(){
 const REAL2D = process.env.KNOT_CANVAS ? require(path.resolve(__dirname, process.env.KNOT_CANVAS)) : null;
 
 const elements = new Map();
+// STRICT_DOM=1 (4.39-exp) — getElementById страницы отдаёт null для id, которых нет в её разметке, как настоящий браузер:
+// ловит обращение к убранному элементу (обычный стенд создаёт элементы по требованию и такого не видит). Хелперы H.el — как прежде.
+const STRICT_IDS = process.env.STRICT_DOM ? new Set([...fs.readFileSync(PAGE,'utf8').matchAll(/\sid=["']([^"']+)["']/g)].map(m=>m[1])) : null;
 function makeEl(id){
   const listeners = {};
   const el = {
@@ -65,7 +68,7 @@ const presetBtns = ['trefoil','figure8','cinquefoil','septafoil'].map(k=>{
   const el=makeEl('preset-'+k); el.attrs['data-knot']=k; return el; });
 
 const documentMock = {
-  getElementById: getEl,
+  getElementById: (id)=> (STRICT_IDS && !STRICT_IDS.has(id) && !elements.has(id))? null : getEl(id),
   createElement: (tag)=>makeEl('created-'+tag+'-'+Math.random().toString(36).slice(2)),
   querySelectorAll: (sel)=> sel==='button.ex' ? presetBtns : [],
   addEventListener: ()=>{},
@@ -84,6 +87,7 @@ def('window', sandbox);
 def('__noAutoThick', true);           // стенд: тесты задают толщину явно (autoThick страницы отключён)
 if(process.env.NOWASM) def('__noWasm', true);   // NOWASM=1 — JS-путь ядра пар (3.2; результаты те же бит-в-бит)
 if(process.env.NOWASM==='2') def('WebAssembly', undefined);   // NOWASM=2 — как браузер без WebAssembly: обычные массивы вместо арены
+if(process.env.PHYS) def('__physEngine', process.env.PHYS);   // 4.39-exp: PHYS=old — прежняя физика вместо ядра ROD (страница читает window.__physEngine при загрузке; без переменной — как решит страница)
 def('addEventListener', ()=>{});
 def('__noWallGate', true);
 def('__capL0', +(process.env.CAP_L0||0));   // стенд: кап смещения в долях ребра (0 — по умолчанию страницы)   // 4.38-exp: сторож по времени выключен в стенде (детерминизм по шагам)            // window.addEventListener (window===global)
@@ -152,7 +156,8 @@ const H = {
   // 4.13: ползунок Repel. — ×2 (физическое r = 2×ползунок); тесты говорят ФИЗИЧЕСКИМИ значениями,
   // поэтому setSlider('repCoef', v) ставит элемент в v/2, а oninput страницы возвращает repCoef=v
   // (эталоны bench.js посчитаны при физических r=2 и r=1 — они не сдвигаются)
-  setSlider: (id,v)=>{ const el=getEl(id); el.value=String(id==='repCoef'? v/2 : v); el.oninput&&el.oninput(); },
+  // 4.39-exp: у страницы без ползунков Stiff./Repel. обработчиков нет — значение уходит в люк window.__knotSlider (физические единицы)
+  setSlider: (id,v)=>{ const el=getEl(id); el.value=String(id==='repCoef'? v/2 : v); if(el.oninput) el.oninput(); else if(typeof window.__knotSlider==='function') window.__knotSlider(id, v); },
   clickPreset: (key)=>{ const b=presetBtns.find(x=>x.attrs['data-knot']===key); b.onclick(); },
   pointer: (type,x,y)=>{ getEl('draw').dispatch(type, {clientX:x, clientY:y, pointerId:7, preventDefault:()=>{}, button:0}); },
   drawCurve: (fn,n)=>{
