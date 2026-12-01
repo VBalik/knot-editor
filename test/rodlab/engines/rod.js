@@ -38,11 +38,39 @@ const makeRod = (function () {
     pcgRel: 1e-3, pcgRelSwell: 1e-2, pcgMax: 80, passes: 8,
     pcgGap: 0.01,       // relaxation steps: Σ|multiplier·constraint residual| ≤ pcgGap·(predicted decrease) at convergence
     skin: 1.0,          // Verlet skin, in L0 (adapted between 0.5× and 4× by the list size)
-    stallWin: 150,      // no-progress window (steps): mean largest displacement < 1e-4·L0 → stop
+    stallWin: 150,      // no-progress window (steps): mean vertex displacement < 1e-4·L0 per step → stop, unless …
+    creepE: 3e-4,       // … the energy fell by more than this (relative) over the window: a slow creep that still pays may be on its
+    creepMax: 600,      //   way to a release; it gets a credit of creepMax such steps per problem
+    rejMax: 40,         // this many rejected steps in a row (or steps moving the vertices by < 1e-6·L0 on average) → stop
     presettle: 0,       // construction-time steps that equalise unequal input edges (0 = equalise in the first step() calls)
     maxLam: 100,        // clamp of L0/edge in the bending operator (very short input edges)
+    mMax: 1e5,          // stiffness multipliers above this are treated as this (a joint 1e5 times stiffer is rigid)
+    mMin: 1e-3,         // … and those below this as this (a joint without any stiffness has no rest shape: the run would not end)
+    extMax: 1e6,        // driven phase: the external force is scaled down as a whole so that no vertex carries more than extMax·L0
+                        // (the force a kink of one radian gives is about 2·L0; a step is displacement-controlled anyway)
+    extRej: 4,          // … and by ×1/4 more per rejected step after this many driven steps rejected in a row (back by ×2 per accepted one)
+    freshFar: 100,      // rest check before the first step: given up when the residual is above this many thresholds after the first doubling
+    // Oscillation guard (free relaxation at the full thickness). When more than oscRev of the path of an accepted step goes
+    // back on the previous one (the measure of G5), the following steps are shortened: oscMode 1 — damped Newton steps, a
+    // fraction oscScale of the solved step (×oscHalf per event, ×oscHalf² above oscHard, ×oscSoftCut between oscSoft and
+    // oscRev, not below oscMin; back by ×oscGrow … ×oscGrowFast per step that does not turn back); oscMode 0 (the rule of
+    // the first fix round) — a displacement-controlled step of oscHalf of that displacement whose τ bounds the following
+    // steps. A trial that would turn back on more than oscReject of the path is not taken. The step after an event and the
+    // oscCool steps after it are not judged. The guard acts in the quasi-static regime (τ beyond the oscModes-th ring mode)
+    // or with few contacts (active rows ≤ oscDense·N). oscRev: 0 = off.
+    // Why the scale and not the time step (second fix round): a bound on τ freezes the soft sliding modes of a dense
+    // knot — it stopped half-way down a long valley and the rest test passed there (Ê up to 1.7 % too high).
+    rhoMin: 0.25, rhoNoise: 2e-9,   // gain-ratio rule of relaxation steps (0 = off); not applied below this predicted relative decrease
+    repairBase: 1,      // a relaxation step that must restore the clearance of the state in hand is judged against the energy of that
+                        // state with its clearance restored; if nothing along the step beats it, the restoration alone is the step (0 = off)
+    repairRise: 5e-7,   // … and no such step raises the energy by more than this (relative): a larger debt is paid back over several steps
+    oscRev: 0.05, oscHalf: 0.5, oscGrow: 1.05, oscGrowFast: 1.15, oscSoft: 0.03, oscSoftCut: 0.7, oscHard: 0.2, oscCool: 3, oscBack: 0.1, oscGrowBack: 2, oscReject: 0.2, oscModes: 24, oscDense: 0.15,
+    oscMode: 1,         // what the guard shortens: 1 = the Newton step itself (scale oscScale ≥ oscMin, all modes alike), 0 = the time step (bound tauOsc)
+    oscMin: 0.0625,
+    restStep: 1e-3,     // rest of a state held by contacts also needs a free Newton step (longest time step, no bound of the guard) ≤ restStep·L0
     rho: 30,            // augmented-Lagrangian weight of the edge rows, in units of (4 + 1/(τ·θ0²))
     geo: 1,             // weight of the geometric stiffness of the edge multipliers in the step operator (0 = off)
+    geoClamp: 1,        // operator indefinite at the wanted τ: 1 = keep τ and drop the negative part of that stiffness, 0 = shorten τ
     clusterMax: 48, clusterMaxI: 16, denseShift: 1e-6, // cluster preconditioner: largest block (step solve; A = I solves), relative diagonal shift
     denseMax: 384,      // persistent dense Schur preconditioner (stiff regime): largest active set (0 = off) …
     denseK: 25,         // … and not more than denseK·N^(1/3) rows
@@ -358,16 +386,23 @@ const makeRod = (function () {
     for (let i = 0; i < N; i++) { const j = (i + 1) % N, l = Math.hypot(x[3 * j] - x[3 * i], x[3 * j + 1] - x[3 * i + 1], x[3 * j + 2] - x[3 * i + 2]); L0 += l; if (l < lMin) { lMin = l; iMin = i; } }
     L0 /= N;
     if (!(L0 > 0) || !(L0 < Infinity)) throw new Error('makeRod: the polyline has no length (all vertices coincide) or overflows');
+    if (!(L0 > 1e-100) || !(L0 < 1e100)) throw new Error('makeRod: the mean edge length ' + L0 + ' is outside the supported range 1e-100 … 1e100 (rescale the input)');
     if (!(lMin > 1e-9 * L0)) throw new Error('makeRod: vertices ' + iMin + ' and ' + (iMin + 1) % N + ' coincide (zero-length edge)');
+    if (!(lMin > 1e-4 * L0)) throw new Error('makeRod: vertices ' + iMin + ' and ' + (iMin + 1) % N + ' nearly coincide (edge ' + (lMin / L0).toExponential(1) + ' of the mean; edges must be at least 1e-4 of the mean)');
     let sTarget = +cfg.sTarget;
     if (!(sTarget > 0) || !(sTarget < Infinity)) throw new Error('makeRod: sTarget must be a positive finite number (got ' + cfg.sTarget + ')');
+    if (!(sTarget >= 1e-6 * L0)) throw new Error('makeRod: sTarget = ' + (sTarget / L0).toExponential(1) + ' edge lengths is below the supported range (at least 1e-6 of the mean edge)');
     if (cfg.stiffMul != null) {
       if (typeof cfg.stiffMul.length !== 'number' || cfg.stiffMul.length !== N) throw new Error('makeRod: stiffMul must have one entry per vertex (' + N + ')');
       for (let i = 0; i < N; i++) { const v = +cfg.stiffMul[i]; if (!(v >= 0) || !(v < Infinity)) throw new Error('makeRod: stiffMul[' + i + '] must be a finite number >= 0'); }
     }
     const theta0 = 2 * PI / N, lam2 = Math.pow(theta0, 4), fRing = theta0 * theta0 * theta0 * L0;   // ring force in hat units (×½ of lab's Fring·L0²)
     const tauMax = 1 / Math.max(1e-3 * lam2, 1e-13), tauMin = 1e-9;
+    // time step beyond which all but the softest oscModes bending modes of the ring are quasi-static (the oscillation guard
+    // acts only there: see DEF.oscRev)
+    const tauQS = o.oscModes > 0 ? 1 / Math.pow(o.oscModes * theta0, 4) : 0;
     const formCos = o.energy === 'cos';
+    const dbgLog = typeof o.log === 'function' ? o.log : null;      // debug lines (rod._dbg, rod._dbgT) go to opts.log; the engine itself prints nothing
 
     // ------------------------------------------------------------------ arrays
     const m = new Float64Array(N).fill(1); let mUniform = true;
@@ -375,7 +410,7 @@ const makeRod = (function () {
     const f = new Float64Array(3 * N), xn = new Float64Array(3 * N), Dl = new Float64Array(3 * N), Fn = new Float64Array(3 * N);
     const gv = new Float64Array(3 * N), wv = new Float64Array(3 * N), dPrev = new Float64Array(3 * N);
     const kd = new Float64Array(N), k1 = new Float64Array(N), k2 = new Float64Array(N), dg = new Float64Array(N);
-    const gam = new Float64Array(N);
+    const gam = new Float64Array(N), gamP = new Float64Array(N); let geoNeg = false;
     const BA = BandAL(N), FU = Penta(N), gU = new Float64Array(N), e0v = new Float64Array(N), fAL = new Float64Array(3 * N);
     const ud = new Float64Array(N), u1 = new Float64Array(N).fill(-4), u2 = new Float64Array(N).fill(1);
     const TT = Tri(N), tDiag = new Float64Array(N).fill(2), tOff = new Float64Array(N), tmD = new Float64Array(N), tmO = new Float64Array(N);
@@ -409,18 +444,28 @@ const makeRod = (function () {
     const xBest = new Float64Array(3 * N); let haveBest = false;
     let estSkip = 0, gEstOk = 0, noiseSteps = 0, kktBest = Infinity, sinceBest = 0, kRelBest = NaN, kResBest = NaN, kktSkip = 0;
     let tauCap = Infinity, eMin = Infinity, sinceEMin = 0, EwBest = Infinity;
-    const idleBuf = new Float64Array(o.stallWin); let idleSum = 0;
+    let tauOsc = Infinity, oscPending = false, oscTarget = 0, prevRelax = false, revLast = 0, oscCool = 0, tauEvent = Infinity, tauOscSet = 0, oscScale = 1;
+    let nActStep = 0;     // active contact rows of the last step solve (nAct itself is overwritten by the projection and rest-test solves)
+    const idleBuf = new Float64Array(o.stallWin), idleE = new Float64Array(o.stallWin); let idleSum = 0, idleCredit = 0;
     let jamCyc = 0, jamRef = 0, jamFinal = false;
-    let holdLeft = 0, jamProbes = 0, stallE = Infinity, stallCount = 0, idleCount = 0;
+    let rejRun = 0, tinyRun = 0;
+    let ext = null;       // external force of a driven phase (Stir: self-repulsion), in the units of f; null = none
+    let extBuf = null, extBack = 1, extK = 0, drvRej = 0;   // its storage; back-off after rejected steps; the fraction applied in the step in hand; rejected driven steps in a row
+    let prepDirty = false;            // setStiffMul / setExt were called: prepare() runs once at the next step
+    let fresh = true;                 // a new problem (construction, setTarget): the rest test runs before the first step
+    let stepAccepted = false;
+    let holdLeft = 0, jamProbes = 0, idleCount = 0;
     let scDAll = Infinity, scDFar = Infinity, scClear = Infinity;
     const ss = new Float64Array(3);   // segseg result: d², u, v
-    const stats = { pcg: 0, pcgI: 0, pcgEst: 0, nEst: 0, pcgProj: 0, kkts: 0, solves: 0, trials: 0, rejects: 0, scans: 0, lists: 0, proj: 0, backtracks: 0, factors: 0, cols: 0, dsFail: 0, dsSteps: 0, pcgKkt: 0 };
-    const info = { step: 0, moved: 0, movedMean: 0, sEff: 0, E: 0, contacts: 0, dt: 0, done: false, reason: '', dFar: Infinity, kkt: NaN, resRel: NaN, res: NaN, delta: 0, trials: 0, pcg: 0, rejected: false, clear: Infinity, edgeErr: 0, why: '', backtracks: 0 };
+    const stats = { pcg: 0, pcgI: 0, pcgEst: 0, nEst: 0, pcgProj: 0, kkts: 0, solves: 0, trials: 0, rejects: 0, scans: 0, lists: 0, proj: 0, backtracks: 0, factors: 0, cols: 0, dsFail: 0, dsSteps: 0, pcgKkt: 0, diverged: 0, resolves: 0, idleMeanMin: Infinity, osc: 0, oscFix: 0, rhoCuts: 0, turns: 0, geoClamps: 0, fullProbes: 0, repairBase: 0, repairs: 0, riseMax: 0, confirms: 0, creep: 0, exit: '' };
+    const info = { step: 0, moved: 0, movedMean: 0, sEff: 0, E: 0, contacts: 0, dt: 0, done: false, reason: '', dFar: Infinity, kkt: NaN, resRel: NaN, res: NaN, delta: 0, trials: 0, pcg: 0, rejected: false, clear: Infinity, edgeErr: 0, why: '', backtracks: 0, rev: 0, rho: NaN, scale: 1, newton: NaN, driven: false, extScale: 0, drivenRej: 0 };
 
     function setM(arr) {
       mUniform = true;
       if (!arr) { m.fill(1); return; }
-      for (let i = 0; i < N; i++) { const v = +arr[i]; m[i] = v >= 0 && v < Infinity ? v : 1; if (m[i] !== 1) mUniform = false; }     // a bad entry counts as 1
+      // a bad entry counts as 1; the range is capped at mMax (SPEC: windows up to ×1e4; far above it the rest test and
+      // the watchdogs, which are scaled for multipliers of order 1 … 1e4, creep for thousands of steps)
+      for (let i = 0; i < N; i++) { const v = +arr[i]; m[i] = v >= 0 && v < Infinity ? (v > o.mMax ? o.mMax : v < o.mMin ? o.mMin : v) : 1; if (m[i] !== 1) mUniform = false; }
     }
 
     // ------------------------------------------------------------------ geometry, energy, force
@@ -490,6 +535,13 @@ const makeRod = (function () {
       const it = 1 / t;
       rhoFac = o.rho * (4 + it / q0sq);
       facOk = BA.factor(it, rhoFac, kd, k1, k2, tg, gam); stats.factors++;
+      if (!facOk && o.geoClamp && geoNeg) {
+        // compressed rod held by contacts: with the negative geometric stiffness of the edge multipliers the operator is
+        // indefinite at this τ. Instead of a tiny time step (creep), the step is taken with the positive part only — a
+        // stiffer, positive definite model (the force is exact, so the step still descends; the energy test decides)
+        for (let a = 0; a < N; a++) gamP[a] = gam[a] > 0 ? gam[a] : 0;
+        facOk = BA.factor(it, rhoFac, kd, k1, k2, tg, gamP); stats.factors++; stats.geoClamps++;
+      }
       // Green's function of the uniform unconstrained operator (Jacobi diagonal of contact rows)
       e0v.fill(-1 / N); e0v[0] += 1;
       for (let i = 0; i < N; i++) ud[i] = 6 + it;
@@ -697,6 +749,21 @@ const makeRod = (function () {
       return scTau < s1 ? scTau : s1;
     }
 
+    // the forbidden distance the present shape can start with for the target sT (never above its thickness)
+    let roundedCopy = false;
+    function startS(sT) {
+      const tauX = thicknessOf(x, sT);
+      // a copy of a state of this engine that went through rounding: edges equal to a fraction of a percent, thickness there
+      roundedCopy = edgeErr > 1e-9 && edgeErr <= 1e-3 && tauX >= 0.995 * sT;
+      let s0;
+      if (tauX >= sT * (1 - 5e-7)) s0 = sT;                                      // thick enough (a deficit this small is repaired by the first step)
+      else if (tauX >= 0.995 * sT || edgeErr <= 1e-3) s0 = tauX * (1 - 1e-9);    // a state of this engine (restart, rounded copy): no gap is opened,
+                                                                                 // the ordinary swelling closes the rest (no step may be "thinner than declared")
+      else s0 = 0.999 * tauX;                                                    // a raw lift
+      if (!(s0 > 1e-9 * L0)) s0 = Math.min(sT, 1e-9 * L0);
+      return s0;
+    }
+
     // ------------------------------------------------------------------ constraint operators (edge rows + contact rows)
     let cvR = RA, nAct = 0, modeA = true;
     function applyGT(vE, vC, out) {
@@ -772,7 +839,12 @@ const makeRod = (function () {
     function ufFind(a) { while (ufP[a] !== a) { ufP[a] = ufP[ufP[a]]; a = ufP[a]; } return a; }
     function buildClusters() {
       nCl = 0; clStale = false;
-      if (nAct === 0) return;
+      if (nAct === 0) {
+        // an empty face: the dense factor of the previous solve (or of the previous row numbering) must not survive —
+        // precC() would add its stale rows to the residual norm and CG would diverge (15.1: setTarget downwards)
+        if (dsOn) { if (dsMapR !== cvR || dsMapVer !== rowsVer) dsRemap(cvR); else if (dsCount > 0 || dsM > 0) { rowPos.fill(-1, 0, cvR.n); dsM = 0; dsNFree = 0; dsCount = 0; } }
+        return;
+      }
       if (dsOn) { if (dsSync(cvR)) return; dsOn = false; dsWant = false; stats.dsFail++; }
       const n = nAct, I = cvR.I, J = cvR.J, CM = modeA ? o.clusterMax : o.clusterMaxI;
       if (ufP.length < n) { const c = Math.max(n, 2 * ufP.length, 64); ufP = new Int32Array(c); vNext = new Int32Array(c); clRows = new Int32Array(c); clStart = new Int32Array(c + 1); clLen = new Int32Array(c); clOff = new Int32Array(c); clOk = new Uint8Array(c); clDirty = new Uint8Array(c); }
@@ -1012,7 +1084,7 @@ const makeRod = (function () {
     // (locally most violated first). Every operation decreases the dual objective, so the active set cannot cycle.
     function conSolve(isA, fv, rE0, R, yv, muv, absTol, addTol, rel0, itCap) {
       modeA = isA; cvR = R; stats.solves++; csCall++;
-      const M = R.n, I = R.I, J = R.J; let iters = 0, ok = true, rz = 0, rr0 = -1, restart = true, adds = 0, itAdd = -1, nAdd = -1, bulkLeft = 3;
+      const M = R.n, I = R.I, J = R.J; let iters = 0, ok = true, rz = 0, rr0 = -1, rzFace = 0, restart = true, adds = 0, itAdd = -1, nAdd = -1, bulkLeft = 3;
       rebuildAct(M, muv); clStale = true;
       dsOn = isA && dsWant && nAct <= dsMmax; dsItFirst = -1; dsFresh = false;
       if (dsOn) {
@@ -1046,8 +1118,11 @@ const makeRod = (function () {
           for (let a = 0; a < N; a++) { pE[a] = zE[a]; rz += rE[a] * zE[a]; }
           for (let q = 0; q < nAct; q++) { const k = actIdx[q]; pC[k] = zC[k]; rz += rC[k] * zC[k]; }
           if (rr0 < 0) rr0 = rz;
+          rzFace = rz > rr0 ? rz : rr0;
           restart = false;
         }
+        // the recurrence residual far above its value at the start of the face: the iteration has broken down
+        if (rz > 1e10 * rzFace && rz > absTol) { ok = false; stats.diverged++; break; }
         if (!(dAdV === dAdV)) { dAdV = 0; for (let k = 0; k < 3 * N; k++) dAdV += Dl[k] * Fn[k]; }
         const dAd = dAdV;
         let conv = rz <= pcgRelNow * pcgRelNow * Math.abs(dAd) || rz <= absTol || rz <= rel0 * rel0 * rr0;
@@ -1062,7 +1137,7 @@ const makeRod = (function () {
         if (!(rz === rz)) { ok = false; break; }
         if (conv || iters >= itMax) {
           // face converged: add the locally most violated bound rows
-          if (o.debug) console.log('    face', isA ? 'A' : 'I', 'tau', tauFac.toExponential(2), 'M', M, 'nAct', nAct, 'it', iters, 'rz0', rr0.toExponential(2), 'rz', rz.toExponential(2));
+          if (o.debug && dbgLog) dbgLog('    face', isA ? 'A' : 'I', 'tau', tauFac.toExponential(2), 'M', M, 'nAct', nAct, 'it', iters, 'rz0', rr0.toExponential(2), 'rz', rz.toExponential(2));
           if (dsItFirst < 0) dsItFirst = iters;
           if (iters >= itMax || adds >= o.passes || (iters === itAdd && nAct <= nAdd)) break;
           let added = false; nmsId++; nAdd = nAct;
@@ -1107,7 +1182,7 @@ const makeRod = (function () {
         rowDotsAct(wv, qC);
         for (let q = 0; q < nAct; q++) { const k = actIdx[q]; pSp += pC[k] * qC[k]; }
         iters++;
-        if (!(pSp > 0)) { if (o.debug) console.log('    pSp<=0', pSp); break; }
+        if (!(pSp > 0)) { if (o.debug && dbgLog) dbgLog('    pSp<=0', pSp); if (!(pSp === pSp) || (isA && pSp < 0)) { ok = false; stats.diverged++; } break; }
         let al = rz / pSp, trunc = false;
         for (let q = 0; q < nAct; q++) { const k = actIdx[q], pk = pC[k]; if (pk < 0 && muv[k] + al * pk < 0) { al = muv[k] > 0 ? -muv[k] / pk : 0; trunc = true; } }
         if (al > 0) {
@@ -1299,59 +1374,120 @@ const makeRod = (function () {
 
     // ------------------------------------------------------------------ one step
     function prepare() {
+      prepDirty = false;
       geomForce(x, f, true); settling = edgeErr > 1e-9; buildOps();
+      extK = 0;
+      if (ext) {
+        // the force limiter of a driven phase: the whole field is scaled (its direction is what matters: the length of the
+        // step is set by the trust radius), never a single vertex
+        let mx = 0;
+        for (let k = 0; k < 3 * N; k += 3) { const q = ext[k] * ext[k] + ext[k + 1] * ext[k + 1] + ext[k + 2] * ext[k + 2]; if (q > mx) mx = q; }
+        mx = Math.sqrt(mx);
+        extK = extBack * (mx > o.extMax * L0 ? o.extMax * L0 / mx : 1);
+        if (extK > 0) for (let k = 0; k < 3 * N; k++) f[k] += extK * ext[k];
+      }
       // geometric stiffness of the edge multipliers (second-order term of the length constraints): −y_a/ℓ_a per edge
       // (only multipliers of slow steps are static; in fast or constraint-driven steps y is a viscous reaction ∝ 1/τ)
       const wg = o.geo * geoW;
-      for (let a = 0; a < N; a++) gam[a] = el[a] > 0 ? -wg * y[a] / el[a] : 0;
+      geoNeg = false;
+      for (let a = 0; a < N; a++) { const v = el[a] > 0 ? -wg * y[a] / el[a] : 0; gam[a] = v; if (v < 0) geoNeg = true; }
       tauFac = -1;
     }
     function capOf(d) { return Math.min(o.capL0 * L0, o.capGap * d); }
-    function finish(why) { done = true; reason = why; info.done = true; info.reason = why; }
+    let exitBy = '';      // which rule ended the run (stats.exit): 'rest' (rest test), 'best' (best state), 'fresh' (rest before the first step), a watchdog
+    function finish(why) {
+      if (why !== 'stalled' && minClear < 1 - 1e-3) why = 'stalled';      // rest is never claimed for a state thinner than declared
+      done = true; reason = why; info.done = true; info.reason = why; stats.exit = exitBy;
+    }
     // go back to the best state seen by the rest test (undoes the drift along near-neutral modes at the very end)
     function restoreBest() {
       if (!(haveBest && kktBest < kktLast && EwBest <= Ew * (1 + 2e-7))) return;
       // (the best state lies on the path already travelled, so the knot type is the same; it is taken only if it is close)
       let dm = 0; for (let k = 0; k < 3 * N; k += 3) { const dx = x[k] - xBest[k], dy = x[k + 1] - xBest[k + 1], dz = x[k + 2] - xBest[k + 2], d = dx * dx + dy * dy + dz * dz; if (d > dm) dm = d; }
       if (!(Math.sqrt(dm) <= 0.25 * Math.min(L0, dAll))) return;
+      // info.moved / info.movedMean of this step() call include the return (displacement from the state before the step)
+      { let mv = 0, sm = 0;
+        for (let k = 0; k < 3 * N; k += 3) {
+          const dx = xBest[k] - x[k] + (stepAccepted ? dPrev[k] : 0), dy = xBest[k + 1] - x[k + 1] + (stepAccepted ? dPrev[k + 1] : 0), dz = xBest[k + 2] - x[k + 2] + (stepAccepted ? dPrev[k + 2] : 0), d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (d > mv) mv = d; sm += d;
+        }
+        info.moved = mv; info.movedMean = sm / N; }
       x.set(xBest); for (let k = 0; k < 3 * N; k++) xw[k] = x[k] + cen[k % 3];
       listAcc = Infinity; prepare(); scan(x, sEff, 3 * capOf(dAll), RA); rowsVer++;
       dAll = scDAll; dFar = scDFar; minClear = scClear; kktLast = kktBest; kRel = kRelBest; kRes = kResBest;
       info.kkt = kktBest; info.resRel = kRel; info.res = kRes; info.E = E; info.clear = minClear; info.dFar = dFar;
     }
+    // Rest below the target thickness. Before the thread is declared not to fit, the swelling gets an attempt at full
+    // strength from this relaxed shape (trust radius and growth as at the start of a run): the pauses and small probes that
+    // led here find only a local limit (measured: figure-eight, L/s = 16, stopped at 27.7 where 21.1 is attainable). The
+    // attempt is repeated for as long as each one gains 0.2 %. Returns true if the run goes on.
+    let fullTries = 0, fullRef = 0;
+    function jamOrRetry() {
+      if (!(sEff < sTarget)) return false;
+      if (fullTries > 0 && !(sEff > fullRef * (1 + 2e-3))) return false;
+      fullTries++; fullRef = sEff; stats.fullProbes++;
+      jamProbes = 0; holdLeft = 0; jamCyc = 0; jamFinal = false; g = o.swellMax; estSkip = 0; gEstOk = 0;
+      delta = capOf(dAll); tauCap = Infinity; slope = 0.6; resetRest();
+      return true;
+    }
+    function finishRest() { if (sEff >= sTarget) finish('equilibrium'); else if (!jamOrRetry()) finish('jammed'); }
     // the run ends without the strict rest criterion: honest label by the residual of the best state
     function finishStuck() {
       restoreBest();
       kktLast = kktResidual(true); info.kkt = kktLast; info.resRel = kRel; info.res = kRes;     // the final verdict: full solve
-      finish(kktLast <= o.restLoose ? (sEff >= sTarget ? 'equilibrium' : 'jammed') : 'stalled');
+      if (kktLast <= o.restLoose) finishRest(); else finish('stalled');
     }
     function setBest() { kktBest = kktLast; kRelBest = kRel; kResBest = kRes; EwBest = Ew; sinceBest = 0; xBest.set(x); haveBest = true; }
-    function resetRest() { kktBest = Infinity; haveBest = false; sinceBest = 0; kktLast = NaN; kktSkip = 0; eMin = Infinity; sinceEMin = 0; idleCount = 0; idleSum = 0; }
+    function resetRest() { kktBest = Infinity; haveBest = false; sinceBest = 0; kktLast = NaN; kktSkip = 0; eMin = Infinity; sinceEMin = 0; idleCount = 0; idleSum = 0; rejRun = 0; tinyRun = 0; }
 
     // ---- helpers of step() (module-level state instead of per-step closures)
     const dS = new Float64Array(3 * N);
     let addTolNow = 0, movedS = 0, movedSumS = 0;
     // one constrained solve of the step problem with time step tt → largest vertex displacement (Infinity: failed)
+    function solveStep(tt, R, addTol, gapTol) {
+      const muv = R.mu;
+      addTolNow = addTol;
+      if (settling) { nAct = 0; for (let a = 0; a < N; a++) tmpE[a] = rhoFac * rhsE[a]; applyGT(tmpE, zeroE, fAL); for (let k = 0; k < 3 * N; k++) fAL[k] += f[k]; }
+      const fa = settling ? fAL : f, aT = 1e-20 * L0 * L0 * N * (1 / tt + lam2);
+      gapTolNow = gapTol;
+      const cols0 = stats.cols;
+      let ok = conSolve(true, fa, rhsE, R, y, muv, aT, addTol, 0, 0); info.pcg += lastPcg;
+      info.cols += stats.cols - cols0;
+      // a step much shorter than δ (Newton regime): contacts must be resolved relative to the step itself
+      for (let rep_ = 0; ok && rep_ < 3; rep_++) {
+        const m = maxDisp(Dl), at2 = Math.max(1e-3 * m, 1e-13 * L0);
+        if (!(at2 < 0.3 * addTolNow)) break;
+        addTolNow = at2;
+        ok = conSolve(true, fa, rhsE, R, y, muv, aT, at2, 0, 0); info.pcg += lastPcg;
+      }
+      gapTolNow = 0;
+      if (ok) {
+        // sanity of the result (the CG residual is a recurrence): the edge rows J·Δ = rhs must hold to within the step itself
+        applyGE(Dl, tmpE);
+        let r2 = 0, d2 = 0;
+        for (let a = 0; a < N; a++) { const v = tmpE[a] - rhsE[a]; r2 += v * v; }
+        for (let k = 0; k < 3 * N; k++) d2 += Dl[k] * Dl[k];
+        if (!(r2 <= 0.25 * d2 + 1e-24 * L0 * L0 * N)) { ok = false; stats.diverged++; }
+      }
+      if (ok) nActStep = lastNAct;
+      return ok;
+    }
     function trySolve(tt, R, addTol, gapTol) {
       const M = R.n, muv = R.mu;
-      addTolNow = addTol;
       info.trials++; stats.trials++;
       let ok = factorA(tt);
       if (ok) {
-        if (settling) { nAct = 0; for (let a = 0; a < N; a++) tmpE[a] = rhoFac * rhsE[a]; applyGT(tmpE, zeroE, fAL); for (let k = 0; k < 3 * N; k++) fAL[k] += f[k]; }
-        const fa = settling ? fAL : f, aT = 1e-20 * L0 * L0 * N * (1 / tt + lam2);
-        gapTolNow = gapTol;
-        const cols0 = stats.cols;
-        ok = conSolve(true, fa, rhsE, R, y, muv, aT, addTol, 0, 0); info.pcg += lastPcg;
-        info.cols += stats.cols - cols0;
-        // a step much shorter than δ (Newton regime): contacts must be resolved relative to the step itself
-        for (let rep_ = 0; ok && rep_ < 3; rep_++) {
-          const m = maxDisp(Dl), at2 = Math.max(1e-3 * m, 1e-13 * L0);
-          if (!(at2 < 0.3 * addTolNow)) break;
-          addTolNow = at2;
-          ok = conSolve(true, fa, rhsE, R, y, muv, aT, at2, 0, 0); info.pcg += lastPcg;
+        ok = solveStep(tt, R, addTol, gapTol);
+        if (!ok) {
+          // the solve broke down although the operator could be factorised: the lagged state of the solver (multipliers,
+          // geometric stiffness, dense preconditioner) may be at fault → once more from a clean state
+          stats.resolves++;
+          y.fill(0); y0.fill(0);
+          for (let k = 0; k < M; k++) { muv[k] = 0; actI[k] = gapv[k] < 0 ? 1 : 0; }
+          if (geoW !== 0) { geoW = 0; gam.fill(0); geoNeg = false; }
+          tauFac = -1; dsWant = false; dsOn = false; dsCostDn = Infinity; dsSince = 0;
+          ok = factorA(tt) && solveStep(tt, R, addTol, gapTol);
         }
-        gapTolNow = 0;
       }
       if (!ok) { y.set(y0); for (let k = 0; k < M; k++) { muv[k] = mu0[k]; actI[k] = mu0[k] > 0 || gapv[k] < 0 ? 1 : 0; } return Infinity; }
       return maxDisp(Dl);
@@ -1379,7 +1515,7 @@ const makeRod = (function () {
           const sr = sReqF(a, sTry), gp = d - sr; PG[nP] = gp; PU[nP] = u; PV[nP] = v; PD[nP] = d; PK[nP] = k; nP++;
           if (-gp / sr > worst) worst = -gp / sr;
         }
-        if (o.debugP) console.log('     proj it', pit, 'worst', worst.toExponential(3), 'tolStep', tolStep.toExponential(1), 'M', M);
+        if (o.debugP && dbgLog) dbgLog('     proj it', pit, 'worst', worst.toExponential(3), 'tolStep', tolStep.toExponential(1), 'M', M);
         if (worst <= 0.3 * tolStep) break;
         if (pit === 8 || (pit >= 3 && worst > 0.5 * worst2)) { okR = false; break; }
         worst2 = worstPrev; worstPrev = worst;
@@ -1402,13 +1538,77 @@ const makeRod = (function () {
 
     function step() {
       if (done) { info.moved = 0; info.movedMean = 0; info.rejected = false; return info; }
+      if (prepDirty) prepare();
+      const extKStep = extK;            // the fraction of the external force that this step carries
       nstep++; info.step = nstep; info.rejected = false; info.trials = 0; info.pcg = 0; info.cols = 0;
       const R = RA, M = R.n; growC(M);
+      const driven = ext !== null;      // the step follows an external force: bending energy is not expected to fall, rest is not declared
+      // --- a new problem (construction, setTarget): is the given shape already at rest? Then nothing moves: a restart from a
+      // state that this engine declared at rest is an empty operation (the loose tolerance of the "best state" ending counts)
+      if (fresh) {
+        fresh = false;
+        if (!settling && !driven) {
+          // (cold start: the least-squares multipliers are found in rounds of a doubled budget, each round starting from
+          // the result of the previous one, for as long as the residual keeps falling; they then serve as the warm start
+          // of the first step). The check must stay cheap where it cannot succeed: it is given up when the residual is
+          // still far above the threshold after the first doubling (a stopped or stalled shape, a rest that a cold start
+          // cannot certify at a sensible cost: the ordinary first step decides, as before), and a round that does not fit
+          // into the work budget (iterations × rows) is not started.
+          let v = kktResidual(false), its = lastPcg;
+          const budget = 6e7 / (N + M + 1);
+          stats.freshV = [v]; stats.freshIts = [lastPcg]; stats.freshM = M; stats.freshStage2 = 0;
+          for (let r = 0; r < 12 && v > o.restLoose && v < Infinity; r++) {
+            if (r >= 1 && v > o.freshFar) break;
+            const next = Math.min(4000, o.kktIts << (r + 1));
+            if (its + next > budget) break;
+            const vPrev = v;
+            y.set(yI); for (let k = 0; k < M; k++) R.mu[k] = muI[k];
+            kCap = next;
+            v = kktResidual(false); its += lastPcg;
+            stats.freshV.push(v); stats.freshIts.push(lastPcg);
+            if (!(v < 0.8 * vPrev)) break;
+          }
+          kCap = o.kktIts;
+          // (the second starting point costs a Newton solve of the step problem: only where the rows are few)
+          if (v > o.restLoose && v < o.freshFar && M > 0 && M <= 4 * N) {
+            stats.freshStage2 = 1;
+            // still not certified (a state held by very many nearly dependent contacts): the multipliers of one Newton solve
+            // of the step problem (nothing is moved) are the static ones at rest — a second starting point for the test
+            const vRounds = v, kR = kRel, kS = kRes;
+            y.fill(0); y0.fill(0); rhsE.fill(0); tgt.fill(L0);
+            const d0 = Math.min(delta, capOf(dAll));
+            for (let k = 0; k < M; k++) { let gp = R.Dd[k] - R.Sr[k]; if (gp < -0.25 * d0) gp = -0.25 * d0; gapv[k] = gp; R.mu[k] = 0; mu0[k] = 0; actI[k] = gp < 0 ? 1 : 0; }
+            pcgRelNow = o.pcgRel;
+            if (trySolve(tauMax, R, 1e-4 * d0, o.pcgGap) < Infinity) {
+              v = kktResidual(false);
+              for (let r = 0; r < 4 && v > o.restLoose && v < 30; r++) { const vPrev = v; y.set(yI); for (let k = 0; k < M; k++) R.mu[k] = muI[k]; kCap = Math.min(4000, o.kktIts << (r + 2)); v = kktResidual(false); if (!(v < 0.8 * vPrev)) break; }
+              kCap = o.kktIts;
+            }
+            if (!(v < vRounds)) { v = vRounds; kRel = kR; kRes = kS; }
+            info.trials = 0; info.pcg = 0; info.cols = 0;
+          }
+          if (v <= o.restLoose && minClear >= 1 - 1e-3) {
+            kktLast = v; info.kkt = v; info.resRel = kRel; info.res = kRes;
+            if (sEff >= sTarget) {
+              let nc = 0; for (let k = 0; k < M; k++) if (muI[k] > 0) nc++;      // contacts that carry a reaction in the rest test
+              info.rev = 0; info.rho = NaN; info.scale = 1; info.newton = NaN; info.rejected = false; info.driven = false; info.extScale = 0; info.drivenRej = 0;
+              info.moved = 0; info.movedMean = 0; info.sEff = sEff; info.E = E; info.contacts = nc; info.dt = 0; info.dFar = dFar; info.delta = delta; info.clear = minClear; info.edgeErr = edgeErr; info.why = ''; info.backtracks = 0;
+              stepAccepted = false; exitBy = 'fresh'; finish('equilibrium'); return info;
+            }
+            // rest below the target: the swelling of this new problem is the attempt at full strength (see jamOrRetry)
+            fullTries = 1; fullRef = sEff;
+            kktLast = NaN;
+          } else { y.fill(0); for (let k = 0; k < M; k++) R.mu[k] = 0; }      // not at rest: nothing of the test is kept
+        }
+      }
       const capNow = capOf(dAll);
       if (delta > capNow) delta = capNow;
       if (!(delta > 1e-12 * L0)) delta = 1e-12 * L0;
       // --- swelling attempt
       const swelling = sEff < sTarget && holdLeft === 0 && !jamFinal;
+      // a trust radius that rejected relaxation steps have shrunk leaves no room for the smallest growth: that is no sign of
+      // a jam — a swelling probe gets a radius it can work with
+      if (swelling && o.swellPush * delta < 4 * o.gMin * sEff) { const dP = Math.min(capNow, 16 * o.gMin * sEff / o.swellPush); if (dP > delta) delta = dP; }
       let sTry = sEff, gTry = 0;
       if (swelling) { gTry = Math.min(g, o.swellMax, o.swellPush * delta / sEff); sTry = Math.min(sTarget, sEff * (1 + gTry)); }
       // --- edge equalisation (settling): J Δ = κ(L0 − ℓ), κ so that the pure constraint displacement ≤ eqRate·δ
@@ -1465,28 +1665,39 @@ const makeRod = (function () {
       const gapTol = growing || settling ? 0 : o.pcgGap;
       // τ is kept below half of the smallest value at which the operator was found indefinite (compressed rod held by
       // contacts: the geometric stiffness of the edge multipliers is negative); that bound is probed upwards slowly
-      let tauLim = Math.min(tauMax, 0.5 * tauCap);
+      // … and below the bound of the oscillation guard (tauOsc). The guard and the gain-ratio rule act only in the free
+      // relaxation at the full thickness: below it (swelling pauses, a thread that does not fit) a damped relaxation would let
+      // the rest test pass half-way and end the swelling too early (measured: figure-eight, L/s = 16 → 27.7 instead of 21.1)
+      const freeRelax = relaxOnly && sEff >= sTarget && !driven;
+      if (!freeRelax) { tauOsc = Infinity; oscPending = false; oscCool = 0; oscScale = 1; }
+      let tauLim = Math.min(tauMax, 0.5 * tauCap, tauOsc);
       let lo = 0, hi = Infinity, mlo = 0, mhi = 0, mD = 0, okS = false, t = Math.min(tauLim, Math.max(tauMin, tau)), al = 1;
-      let tPrev = 0, mPrev = 0, atLimit = false;
+      let tPrev = 0, mPrev = 0, atLimit = false, tSol = t;      // tSol: the time step of the solve in hand (Dl, Fn)
+      // displacement-controlled step of the guard: τ is searched for the reduced radius instead of scaling a too long step
+      // back. It is the first free step after a stiffness wave is taken off (setStiffMul) and, in oscMode 0, the step
+      // after every event; its τ bounds the following steps (tauOsc)
+      const oscStep = freeRelax && oscPending, deltaStep = delta;
+      if (oscStep && oscTarget < delta) delta = oscTarget;
+      const scaleOk = relaxOnly && !oscStep;
       for (let tr = 0; tr < o.maxTrials; tr++) {
-        mD = trySolve(t, R, addTol, gapTol);
-        if (o.debugT) console.log('   trial', tr, 'tau', t.toExponential(3), 'm/delta', (mD / delta).toExponential(3), 'pcg', lastPcg, 'nAct', nAct, 'delta/L0', (delta / L0).toExponential(2), 'sTry/s', (sTry / sTarget).toFixed(4), 'g', gTry.toExponential(2));
+        mD = trySolve(t, R, addTol, gapTol); tSol = t;
+        if (o.debugT && dbgLog) dbgLog('   trial', tr, 'tau', t.toExponential(3), 'm/delta', (mD / delta).toExponential(3), 'pcg', lastPcg, 'nAct', nAct, 'delta/L0', (delta / L0).toExponential(2), 'sTry/s', (sTry / sTarget).toFixed(4), 'g', gTry.toExponential(2));
         if (tPrev > 0 && mD < Infinity && mPrev < Infinity && mD > 0 && mPrev > 0 && t !== tPrev) slope = Math.min(1, Math.max(0.05, Math.log(mD / mPrev) / Math.log(t / tPrev)));
         tPrev = t; mPrev = mD;
         if (mD === Infinity) {
           // the operator is not positive definite at this τ (compressed rod held by contacts), or the solve broke down
-          if (!facOk && t < tauCap) { tauCap = t; tauLim = Math.min(tauMax, 0.5 * tauCap); }
+          if (!facOk && t < tauCap) { tauCap = t; tauLim = Math.min(tauMax, 0.5 * tauCap, tauOsc); }
           if (t <= tauMin * 1.0001) break;
           hi = t; mhi = Infinity;
           t = lo > 0 ? Math.sqrt(lo * hi) : Math.max(tauMin, t * (facOk ? 0.1 : 0.3));
           continue;
         }
         if (mD > o.bandHi * delta) {
-          if (relaxOnly) { al = 0.95 * delta / mD; okS = true; break; }
+          if (scaleOk) { al = 0.95 * delta / mD; okS = true; break; }
           if (t <= tauMin * 1.0001) break;
           hi = t; mhi = mD;
         } else if (mD < o.bandLo * delta && t < tauLim * 0.999) {
-          if (relaxOnly && mD >= o.bandMin * delta) { okS = true; break; }
+          if (scaleOk && mD >= o.bandMin * delta) { okS = true; break; }
           // a longer time step no longer lengthens the step: Newton regime, the step in hand is the answer
           if (relaxOnly && lo > 0 && t >= 2 * lo && mD < 1.2 * mlo) { okS = true; atLimit = true; break; }
           lo = t; mlo = mD;
@@ -1506,63 +1717,183 @@ const makeRod = (function () {
           let okF = factorA(tn);
           for (let pr = 0; !okF && pr < 3; pr++) { tauCap = tn; tn = Math.sqrt(t * tn); if (tn < 3 * t) break; okF = factorA(tn); }
           if (!okF) { if (tn < tauCap) tauCap = tn; okS = true; atLimit = true; break; }
-          tauLim = Math.min(tauMax, 0.5 * tauCap); if (tn > tauLim && tauLim > t) tn = tauLim;
+          tauLim = Math.min(tauMax, 0.5 * tauCap, tauOsc); if (tn > tauLim && tauLim > t) tn = tauLim;
         }
         t = tn;
       }
-      if (!okS && lo > 0 && !relaxOnly) { t = lo; mD = trySolve(t, R, addTol, gapTol); okS = mD <= o.bandHi * delta; }
-      let accept = okS, why = okS ? '' : 'dt', predRel = Infinity, rStat = 1, fd = 0;
+      if (!okS && lo > 0 && !scaleOk) { t = lo; mD = trySolve(t, R, addTol, gapTol); tSol = t; okS = mD <= o.bandHi * delta; }
+      if (oscStep) {
+        // (no τ found in the band: the last solve in hand, scaled onto the reduced radius, is still a valid relaxation step;
+        // its own time step — not the candidate that was never solved — is the one that counts from here on)
+        if (!okS && mD < Infinity && mD > 0) { t = tSol; if (mD > o.bandHi * delta) al = 0.95 * delta / mD; okS = true; }
+        // the time step of the displacement-controlled step bounds the following ones
+        if (okS) { tauOsc = t; tauOscSet = t; oscCool = o.oscCool; stats.oscFix++; oscPending = false; }
+        delta = deltaStep;
+      }
+      // the Newton step of the static problem as far as it is known from this solve: the time step is the longest
+      // available (or longer steps no longer lengthen it) and it is not held by the bound of the guard
+      const tFree = Math.min(tauMax, 0.5 * tauCap);
+      const newtonD = okS && relaxOnly && (atLimit || t >= 0.999 * tFree) && !(tauOsc < tFree && t >= 0.999 * tauOsc) ? mD : NaN;
+      // the guard in scale mode: a damped Newton step (all modes are shortened alike, the slow ones are not frozen)
+      if (okS && freeRelax && oscScale < 1 && al > oscScale) al = oscScale;
+      let accept = okS, why = okS ? '' : 'dt', predRel = Infinity, rStat = 1, fd = 0, dHd = 0, predFree = Infinity;
       if (okS) {
-        let dAd = 0, f2 = 0, F2 = 0;
-        for (let k = 0; k < 3 * N; k++) { const d = Dl[k]; dS[k] = d; dAd += d * Fn[k]; fd += d * f[k]; f2 += f[k] * f[k]; F2 += Fn[k] * Fn[k]; }
+        let dAd = 0, f2 = 0, F2 = 0, d2 = 0;
+        for (let k = 0; k < 3 * N; k++) { const d = Dl[k]; dS[k] = d; dAd += d * Fn[k]; fd += d * f[k]; f2 += f[k] * f[k]; F2 += Fn[k] * Fn[k]; d2 += d * d; }
         predRel = al * Math.abs(dAd) / (L0 * L0 * Ew + 1e-300); rStat = f2 > 0 ? Math.sqrt(F2 / f2) : 1;
+        if (newtonD === newtonD) predFree = Math.abs(dAd) / (L0 * L0 * Ew + 1e-300);      // relative decrease the whole Newton step promises
+        dHd = dAd - d2 / t;       // Δ·HΔ of the bending model without the viscous term
       }
       let moved = 0, movedSum = 0, backtracks = 0; const al0 = al;
       // feasibility tolerance of this step: tight near rest, looser while the knot moves fast (second-order residual ∝ step²)
       const mStep = al * mD;
-      const tolStep = Math.max(Math.min(o.tolClearMove, Math.max(o.tolClear, 1e-3 * (mStep / sTry) * (mStep / sTry))), 0.5 * (1 - minClear));
+      const tolNom = Math.min(o.tolClearMove, Math.max(o.tolClear, 1e-3 * (mStep / sTry) * (mStep / sTry)));
+      const tolStep = Math.max(tolNom, 0.5 * (1 - minClear));
       const EwOld = Ew;
+      // The state in hand may violate the clearance by more than this step tolerates (it was accepted under the looser
+      // tolerance of a fast step): the step then has to restore the clearance, and that costs bending energy whatever the
+      // length of the step. Judged against the energy of the violating state, every trial would lose, δ would halve step
+      // after step down to its floor and the run would end 'stalled' in mid-motion. The fair baseline is the energy of the
+      // state in hand with its clearance restored (the same projection with no relaxation step: al = 0); it is computed
+      // only when a trial has lost against the plain baseline. If nothing along the step beats it either, the restoration
+      // alone is taken as the step (a constraint-driven step, like a swelling step, is not subject to the energy test).
+      // The energy of such a step never rises by more than repairRise: a larger debt is restored in part, step after step.
+      const repairing = relaxOnly && o.repairBase > 0 && tolStep > tolNom;
+      let Ebase = EwOld, Efair = EwOld, baseTried = false, pureRepair = false, fairWin = false, thRep = 1;
       for (;;) {
         if (accept) { why = buildTrial(al, R, sTry, tolStep); accept = why === ''; }
         if (!accept) break;
         geomForce(xn, gv, false);
-        if (!relaxOnly) break;
+        if (!relaxOnly || driven) break;
         // near rest the predicted decrease drops below the noise of the feasibility tolerance: the energy test is then
         // meaningless (it would only shrink δ); such small steps are accepted and the KKT residual decides
-        const noisy = predRel < o.noiseE && al * mD < 1e-3 * L0 && Ew <= EwOld * (1 + 1e-7);
-        if (Ew <= EwOld * (1 + o.tolE) || noisy) { if (noisy) noiseSteps++; else noiseSteps = 0; break; }
+        const noisy = predRel < o.noiseE && al * mD < 1e-3 * L0 && Ew <= Ebase * (1 + 1e-7);
+        if (baseTried && Ew <= Efair * (1 + o.tolE)) fairWin = true;
+        if (Ew <= Ebase * (1 + o.tolE) || noisy) {
+          if (noisy) noiseSteps++; else noiseSteps = 0;
+          // gain ratio (trust-region rule): a step that gains much less than the quadratic bending model promised has
+          // overshot along a soft mode — it is shortened like a step that raised the energy (once; never rejected for it)
+          const pr = (2 / (L0 * L0)) * (al * fd - 0.5 * al * al * dHd);
+          if (noisy || !freeRelax || !(o.rhoMin > 0) || backtracks >= 1 || !(pr > o.rhoNoise * EwOld) || Ebase - Ew >= o.rhoMin * pr) break;
+          stats.rhoCuts++;
+        }
+        else if (repairing && !baseTried) {
+          baseTried = true;
+          if (buildTrial(0, R, sTry, tolStep) === '') {
+            geomForce(xn, gv, false);
+            if (Ew > Efair) { Efair = Ew; Ebase = Math.min(Efair, EwOld * (1 + o.repairRise)); stats.repairBase++; }
+          }
+          continue;           // the trial in hand is rebuilt and judged against the new baseline
+        }
+        else if (backtracks >= o.backtrack && Efair > EwOld) {
+          why = buildTrial(0, R, sTry, tolStep); accept = why === '';
+          if (accept) {
+            geomForce(xn, gv, false);
+            const rise = Ew / EwOld - 1;
+            if (rise > o.repairRise) {
+              // the whole restoration would cost more than a step may: take the affordable part of it
+              thRep = o.repairRise / rise;
+              for (let k = 0; k < 3 * N; k++) xn[k] = x[k] + thRep * (xn[k] - x[k]);
+              accept = retractEdges(xn);
+              if (accept) {
+                removeRigid(xn);
+                let mv = 0, mvS = 0;
+                for (let k = 0; k < 3 * N; k += 3) { const dx = xn[k] - x[k], dy = xn[k + 1] - x[k + 1], dz = xn[k + 2] - x[k + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz); if (d > mv) mv = d; mvS += d; }
+                movedS = mv; movedSumS = mvS;
+                if (!(mv <= 0.49 * dAll && mv <= 0.58 * L0)) accept = false;      // (the bound of buildTrial, for the state actually taken)
+                else geomForce(xn, gv, false);
+              }
+            }
+          }
+          if (accept) { al = 0; pureRepair = true; stats.repairs++; } else why = 'energy';
+          break;
+        }
         // the energy went up: the model was too soft along this step. Backtrack along the same direction (no new solve):
         // minimum of the parabola through E(0), E'(0) (model) and E(al)
-        if (backtracks >= o.backtrack) { accept = false; why = 'energy'; break; }
+        else if (backtracks >= o.backtrack) { accept = false; why = 'energy'; break; }
         const g0 = 2 * fd / (L0 * L0), e1 = Ew - EwOld;
         let an = g0 > 0 ? g0 * al * al / (2 * (e1 + g0 * al)) : 0.25 * al;
         an = Math.max(0.1 * al, Math.min(0.5 * al, an));
         al = an; backtracks++; stats.backtracks++;
       }
       if (accept) { moved = movedS; movedSum = movedSumS; }
+      if (accept && !pureRepair && freeRelax && prevRelax && !oscStep && oscCool === 0 && o.oscReject > 0 && o.oscRev > 0) {
+        // a trial step on which a large part of the knot would go straight back on the previous step is not taken: the
+        // correction is made by the damped step of the oscillation guard (half of this displacement, its own τ)
+        let wAll = 0, wRev = 0;
+        for (let k = 0; k < 3 * N; k += 3) {
+          const ax = dPrev[k], ay = dPrev[k + 1], az = dPrev[k + 2], bx = xn[k] - x[k], by = xn[k + 1] - x[k + 1], bz = xn[k + 2] - x[k + 2];
+          const w = Math.sqrt(ax * ax + ay * ay + az * az) + Math.sqrt(bx * bx + by * by + bz * bz);
+          wAll += w; if (ax * bx + ay * by + az * bz < 0) wRev += w;
+        }
+        if (wAll > 0 && wRev > o.oscReject * wAll && (t >= tauQS || nActStep <= o.oscDense * N)) {
+          accept = false; why = 'turn'; stats.osc++; stats.turns++;
+          if (o.oscMode === 1) { oscScale = Math.max(o.oscMin, o.oscHalf * Math.min(oscScale, al)); oscCool = o.oscCool; }
+          else { oscPending = true; oscTarget = o.oscHalf * moved; tauEvent = t; }
+        }
+      }
       if (accept) {
         listAcc += moved; dsDrift += moved;
         scan(xn, sTry, 3 * capOf(dAll + 2 * moved), RB);
-        if (!(scClear >= 1 - tolStep)) { accept = false; why = 'clear'; listAcc = Infinity; }
+        if (!(scClear >= 1 - (thRep < 1 ? (1 - minClear) * (1 - 0.5 * thRep) : tolStep))) { accept = false; why = 'clear'; listAcc = Infinity; }
       }
       if (accept) {
         // ---- commit
+        let wAll = 0, wRev = 0;      // share of the path (this step + the previous one) on which a vertex turned back: the measure of G5
         for (let k = 0; k < 3 * N; k += 3) {
-          dPrev[k] = xn[k] - x[k]; dPrev[k + 1] = xn[k + 1] - x[k + 1]; dPrev[k + 2] = xn[k + 2] - x[k + 2];
+          const ax = dPrev[k], ay = dPrev[k + 1], az = dPrev[k + 2], bx = xn[k] - x[k], by = xn[k + 1] - x[k + 1], bz = xn[k + 2] - x[k + 2];
+          const w = Math.sqrt(ax * ax + ay * ay + az * az) + Math.sqrt(bx * bx + by * by + bz * bz);
+          wAll += w; if (ax * bx + ay * by + az * bz < 0) wRev += w;
+          if (!pureRepair) { dPrev[k] = bx; dPrev[k + 1] = by; dPrev[k + 2] = bz; }     // (a bare restoration of the clearance is not a step of the flow: the direction of the last one is kept)
           x[k] = xn[k]; x[k + 1] = xn[k + 1]; x[k + 2] = xn[k + 2];
           xw[k] = xn[k] + cen[0]; xw[k + 1] = xn[k + 1] + cen[1]; xw[k + 2] = xn[k + 2] + cen[2];
         }
+        revLast = pureRepair ? 0 : wAll > 0 ? wRev / wAll : 0;
+        if (relaxOnly && EwOld > 0 && Ew / EwOld - 1 > stats.riseMax) stats.riseMax = Ew / EwOld - 1;
+        if (oscStep || pureRepair) {
+          // (the step after an event is the correction of the overshoot: it goes back by its nature and is not judged)
+        } else if (oscCool > 0 && freeRelax) {
+          oscCool--;            // … and the ring-down of the next few steps decays under the new bound
+        } else if (freeRelax && prevRelax && o.oscRev > 0) {
+          // part of the knot went back on its previous step: the Newton step is beyond the validity of the linear model
+          // (soft sliding modes overshoot, the polygon is pinned at contacts) — the following steps are shortened
+          const guardOn = t >= tauQS || nActStep <= o.oscDense * N;
+          if (o.oscMode === 1) {
+            // scale mode: the following steps are damped Newton steps — a fraction oscScale of the solved step
+            if (revLast > o.oscRev && guardOn) { oscScale = Math.max(o.oscMin, (revLast > o.oscHard ? o.oscHalf * o.oscHalf : o.oscHalf) * Math.min(oscScale, al)); oscCool = o.oscCool; stats.osc++; }
+            else if (revLast > o.oscSoft && guardOn) oscScale = Math.max(o.oscMin, o.oscSoftCut * Math.min(oscScale, al));
+            else if (oscScale < 1) { oscScale *= revLast < 0.01 ? o.oscGrowFast : revLast < 0.02 ? o.oscGrow : 1; if (oscScale > 1) oscScale = 1; }
+            if (tauOsc < Infinity) { tauOsc *= revLast < 0.01 ? (tauOsc < o.oscBack * tauEvent ? o.oscGrowBack : o.oscGrowFast) : revLast < 0.02 ? o.oscGrow : 1; if (tauOsc >= tauMax) tauOsc = Infinity; }
+          }
+          else if (revLast > o.oscRev && guardOn) { oscPending = true; oscTarget = (revLast > o.oscHard ? o.oscHalf * o.oscHalf : o.oscHalf) * moved; tauEvent = t; stats.osc++; }
+          // an early sign: no longer steps (the bound is set or tightened, but not below 1/8 of the value it was set to)
+          else if (revLast > o.oscSoft && guardOn) {
+            if (!(tauOsc < Infinity)) tauOscSet = t;
+            const tb = Math.min(tauOsc, t) * o.oscSoftCut; if (tb < tauOsc && tb >= 0.125 * tauOscSet) tauOsc = Math.max(tauMin, tb);
+          }
+          // (the bound comes back quickly to a fraction of the time step at which the knot turned, and slowly beyond it)
+          else if (tauOsc < Infinity) { tauOsc *= revLast < 0.01 ? (tauOsc < o.oscBack * tauEvent ? o.oscGrowBack : o.oscGrowFast) : revLast < 0.02 ? o.oscGrow : 1; if (tauOsc >= tauMax) tauOsc = Infinity; }
+        }
+        prevRelax = freeRelax;
+        if (pureRepair) { y.set(y0); for (let k = 0; k < M; k++) R.mu[k] = mu0[k]; }     // the multipliers of the step that was not taken are dropped
         whBuild(R);
         const Rn = RB; RB = RA; RA = Rn; rowsVer++;
         if (whUsed) for (let k = 0; k < Rn.n; k++) Rn.mu[k] = whGet(Rn.I[k], Rn.J[k]);
         if (sTry > sEff) { jamProbes = 0; g = Math.min(o.swellMax, g * 1.5); if (estSkip > 0) g = Math.min(g, gEstOk); kktBest = Infinity; haveBest = false; sinceBest = 0; }
-        sEff = sTry; dAll = scDAll; dFar = scDFar; minClear = scClear; nActLast = nAct;
+        sEff = sTry; dAll = scDAll; dFar = scDFar; minClear = scClear; nActLast = nActStep;
         // the multipliers are static (usable for the geometric stiffness) when they nearly balance the bending force
         geoW = swelling || settling ? 0 : Math.max(0, 1 - 2 * rStat);
         // trust radius: grows after a full step, stays at the proven length after a backtracked one
-        const dNew = backtracks > 0 ? Math.min(delta, 1.25 * al * mD, capOf(dAll)) : Math.min(delta * o.grow, capOf(dAll));
-        tau = Math.min(tauMax, Math.max(tauMin, t * Math.min(100, Math.max(0.1, Math.pow(0.9 * dNew / Math.max(mD, 1e-300), 1 / slope)))));
-        delta = dNew;
+        if (pureRepair) {
+          // step control: a relaxation step that lost even against the restored state is a rejected step (δ and τ shrink);
+          // one that lost only because the restoration may not be paid for in one step keeps its length
+          if (fairWin) { delta = Math.min(delta, capOf(dAll)); tau = Math.min(tauMax, Math.max(tauMin, t)); }
+          else { delta = Math.min(delta * o.shrink, mD < Infinity && mD > 0 ? 0.5 * al0 * mD : Infinity, capOf(dAll)); tau = Math.max(tauMin, t * Math.pow(o.shrink, 1 / slope)); }
+        } else {
+          const dNew = backtracks > 0 ? Math.min(delta, 1.25 * al * mD, capOf(dAll)) : Math.min(delta * o.grow, capOf(dAll));
+          tau = Math.min(tauMax, Math.max(tauMin, t * Math.min(100, Math.max(0.1, Math.pow(0.9 * dNew / Math.max(mD, 1e-300), 1 / slope)))));
+          delta = dNew;
+        }
         if (tauCap < Infinity) tauCap *= 1.3;
         prepare();
         if (holdLeft > 0) holdLeft--;
@@ -1573,8 +1904,8 @@ const makeRod = (function () {
           g = gTry * 0.5;
           if (g < o.gMin) { g = 4 * o.gMin; jamPause(); }
           if (why !== 'dt') delta *= 0.7;
-        } else delta = Math.min(delta * o.shrink, mD < Infinity && mD > 0 ? 0.5 * al0 * mD : Infinity);
-        tau = Math.max(tauMin, t * Math.pow(o.shrink, 1 / slope));
+        } else if (why !== 'turn') delta = Math.min(delta * o.shrink, mD < Infinity && mD > 0 ? 0.5 * al0 * mD : Infinity);
+        if (why !== 'turn') tau = Math.max(tauMin, t * Math.pow(o.shrink, 1 / slope));
         if (why === 'dt' && tau < 1e-6) tau = 1e-3;
         prepare();
       }
@@ -1596,9 +1927,15 @@ const makeRod = (function () {
         }
       }
       // ---- rest / stall logic
-      info.moved = moved; info.movedMean = movedSum / N; info.sEff = sEff; info.E = E; info.contacts = nActLast; info.dt = tau;
-      info.dFar = dFar; info.delta = delta; info.clear = minClear; info.edgeErr = edgeErr; info.why = why; info.backtracks = backtracks;
-      const restOk = !settling && (sEff >= sTarget || holdLeft > 0 || jamFinal);
+      stepAccepted = accept;
+      info.moved = moved; info.movedMean = movedSum / N; info.sEff = sEff; info.E = E; info.contacts = nActLast;
+      // time step actually taken, in the units of the flow dx/dt = −∇Σθ² with lengths in L0 (the internal force is
+      // −L0²/2·∇Σθ², hence the half); a scaled step counts with its scale, a rejected one is 0
+      info.dt = accept ? 0.5 * al * t : 0;
+      info.dFar = dFar; info.delta = delta; info.clear = minClear; info.edgeErr = edgeErr; info.why = why; info.backtracks = backtracks; info.rev = accept ? revLast : 0; info.scale = oscScale; info.newton = newtonD;
+      // gain ratio of the step: actual decrease of the energy against the decrease the quadratic bending model predicted
+      { const pr = (2 / (L0 * L0)) * (al * fd - 0.5 * al * al * dHd); info.rho = accept && relaxOnly && pr > 0 ? (EwOld - Ew) / pr : NaN; }
+      const restOk = !settling && !driven && (sEff >= sTarget || holdLeft > 0 || jamFinal);
       if (restOk) {
         // the rest test runs when the knot has slowed down (step at the longest available τ, or a small step), every
         // restEvery-th step while it moves, and less often while the last value was far from the threshold
@@ -1611,27 +1948,64 @@ const makeRod = (function () {
           // than the noise replaces it (the knot is still descending: the count of fruitless tests starts again)
           if (kktLast < 0.9 * kktBest || Ew < EwBest * (1 - 2e-7)) setBest(); else sinceBest++;
           if (kktLast <= 1) {
-            if (sEff >= sTarget) finish('equilibrium');
-            else if (jamProbes >= 1 || jamFinal) finish('jammed');
+            exitBy = 'rest';
+            if (sEff >= sTarget) {
+              // A state held by contacts passes the relative rule of the rest test well before the knot stops along its
+              // soft sliding modes (the largest bending force sets the scale, the slope of a long valley is far below it).
+              // Rest therefore also needs the knot to have stopped in the absolute sense: the free Newton step of the
+              // static problem — longest time step, not held by the guard — moves no vertex by more than restStep·L0.
+              // (… or the whole Newton step promises no measurable decrease: a drift along a neutral mode is rest too)
+              if (!(o.restStep > 0) || !(kMu > 0) || newtonD <= o.restStep * L0 || predFree < o.noiseE) finish('equilibrium');
+              else { stats.confirms++; if (tauOsc < Infinity) { tauOsc = Infinity; oscPending = false; } }
+            }
+            else if (jamProbes >= 1 || jamFinal) finishRest();
             else { jamProbes++; holdLeft = 0; g = 4 * o.gMin; resetRest(); }     // rest below the target: one more swelling probe from the relaxed shape
           } else if (sinceBest >= o.noiseMax && kktBest <= o.restLoose) {
             // no better residual for a long time: the best state seen is the answer
-            restoreBest(); finish(sEff >= sTarget ? 'equilibrium' : 'jammed');
+            exitBy = 'best'; restoreBest(); finishRest();
           }
         }
       }
-      if (!done && delta < 1e-9 * L0 && !settling) {
+      if (!done && delta < 1e-9 * L0 && !settling && !driven) {
         if (sEff < sTarget && jamProbes < 1 && !jamFinal) { jamProbes++; holdLeft = 0; g = 4 * o.gMin; delta = 1e-6 * L0; }
-        else finishStuck();
+        else { exitBy = 'radius'; finishStuck(); }
       }
-      if (!done) {            // no-progress watchdogs
-        // (1) mean of the largest vertex displacement over the last stallWin steps
-        const q = idleCount % o.stallWin; if (idleCount >= o.stallWin) idleSum -= idleBuf[q];
-        idleBuf[q] = moved; idleSum += moved; idleCount++;
-        if (idleCount >= o.stallWin && idleSum < 1e-4 * L0 * o.stallWin) finishStuck();
+      if (driven) {
+        // A driven phase is ended by the caller only. Its steps are not judged by the energy, so a rejection means that the
+        // trial could not be built (projection, anti-tunnelling bound, clearance): the trust radius shrinks as usual but
+        // not below 1e-6 of its cap, and after extRej rejections in a row the force itself is taken back (×1/4 per further
+        // rejection, down to nothing — an ordinary relaxation step); accepted steps bring it back (×2 per step).
+        if (accept) { drvRej = 0; if (extBack < 1) { extBack = Math.min(1, 2 * extBack); prepDirty = true; } }
+        else {
+          drvRej++;
+          if (drvRej >= o.extRej) { extBack = extBack > 1e-12 ? 0.25 * extBack : 0; prepDirty = true; }
+          const dFloor = 1e-6 * capOf(dAll); if (delta < dFloor) delta = dFloor;
+        }
+      }
+      info.driven = driven; info.extScale = driven ? extKStep : 0; info.drivenRej = drvRej;
+      if (!done && !driven) {            // no-progress watchdogs
+        // (1) mean vertex displacement (the quantity of G7) averaged over the last stallWin steps: the knot barely moves
+        const q = idleCount % o.stallWin, mvMean = movedSum / N; if (idleCount >= o.stallWin) idleSum -= idleBuf[q];
+        idleBuf[q] = mvMean; idleE[q] = Ew; idleSum += mvMean; idleCount++;
+        if (idleCount >= o.stallWin) { const im = idleSum / (o.stallWin * L0); if (im < stats.idleMeanMin) stats.idleMeanMin = im; }
+        rejRun = accept ? 0 : rejRun + 1;
+        tinyRun = mvMean < 1e-6 * L0 && restOk ? tinyRun + 1 : 0;
+        if (idleCount >= o.stallWin && idleSum < 1e-4 * L0 * o.stallWin) {
+          // The knot barely moves. A creep of a dense jam that still lowers the energy at a rate that matters (creepE over
+          // the window) is not idle, though: it may end in a release (measured: 60 crossings at L/s = 100, 600 steps of
+          // such a creep, then Ê 383 → 285), while a hopeless one decays (ten times below the rate). The paying creep
+          // goes on, for creepMax steps per problem at most.
+          const eOld = idleE[idleCount % o.stallWin];      // the energy stallWin − 1 steps ago
+          if (eOld > 0 && Ew < eOld * (1 - o.creepE) && idleCredit < o.creepMax) { idleCredit++; stats.creep++; }
+          else { exitBy = 'idle'; finishStuck(); }
+        }
+        // (1b) a long run of rejected steps: nothing moves at all (a state the step cannot leave) — no point in waiting
+        // for the window to fill
+        // … and so is a run of steps a hundred times below the threshold of (1) outside the swelling
+        else if ((rejRun >= o.rejMax && !settling && holdLeft === 0) || tinyRun >= o.rejMax) { exitBy = rejRun >= o.rejMax ? 'rejected' : 'tiny'; rejRun = 0; tinyRun = 0; finishStuck(); }
         // (2) relaxation without a new energy minimum (limit cycle inside the noise of the feasibility tolerance)
         else if (relaxOnly && restOk) {
-          if (Ew < eMin * (1 - 1e-9)) { eMin = Ew; sinceEMin = 0; } else if (++sinceEMin >= o.plateau) finishStuck();
+          if (Ew < eMin * (1 - 1e-9)) { eMin = Ew; sinceEMin = 0; } else if (++sinceEMin >= o.plateau) { exitBy = 'plateau'; finishStuck(); }
         } else { eMin = Infinity; sinceEMin = 0; }
       }
       return info;
@@ -1639,15 +2013,16 @@ const makeRod = (function () {
     // ------------------------------------------------------------------ init
     setM(cfg.stiffMul);
     {
-      const tauX = thicknessOf(x, sTarget);
-      sEff = tauX >= 0.995 * sTarget ? sTarget : 0.999 * tauX;
-      if (!(sEff > 1e-9 * L0)) sEff = 1e-9 * L0;
+      sEff = startS(sTarget);
       listAcc = Infinity;
       geomForce(x, f, true); settling = edgeErr > 1e-9;
       scan(x, sEff, 2.5 * o.capL0 * L0, RA);
       if (!(scDAll > 1e-9 * L0)) throw new Error('makeRod: the polyline touches or crosses itself (distance ' + (scDAll / L0).toExponential(1) + '·L0 between non-adjacent segments): the knot is not defined');
       dAll = scDAll; dFar = scDFar; minClear = scClear;
       delta = Math.min(o.capL0 * L0, o.capGap * dAll);
+      // a rounded copy of a rest state starts with a small trust radius (0.01·L0 or 30 × the edge noise; it grows by ×1.5
+      // per step): the first full Newton step from the noisy state would jerk the knot by 0.1 … 0.2·L0 along its soft modes
+      if (roundedCopy) delta = Math.min(delta, Math.max(1e-2 * L0, 30 * edgeErr * L0));
       prepare();
       info.sEff = sEff; info.E = E; info.dFar = dFar; info.clear = minClear; info.edgeErr = edgeErr; info.delta = delta;
     }
@@ -1664,16 +2039,57 @@ const makeRod = (function () {
     const rod = {
       N, L0, energyForm: formCos ? 'cos' : 'theta2', x: xw, step, info, stats, preSteps, _dbg(v) { o.debug = v; }, _dbgT(v) { o.debugT = v; o.debugP = v; }, _xn: xn,
       _rows() { const out = []; for (let k = 0; k < RA.n; k++) if (RA.mu[k] > 0) out.push({ i: RA.I[k], j: RA.J[k], u: +RA.U[k].toFixed(3), v: +RA.V[k].toFixed(3), kind: RA.K[k], mu: RA.mu[k], gap: (RA.Dd[k] - sReqF(RA.Aa[k], sEff)) / L0, a: RA.Aa[k] / L0 }); return out; },
-      _y() { return y; }, _nrows() { return RA.n + '/' + nl; }, _f() { return f; }, _dl() { return dPrev; },
+      _y() { return y; }, _nrows() { return RA.n + '/' + nl; }, _f() { if (prepDirty) prepare(); return f; }, _dl() { return dPrev; },
       get sTarget() { return sTarget; }, get sEff() { return sEff; }, get done() { return done; }, get reason() { return reason; },
       // (the rest test waits a few steps after a change of the multipliers: while a stiffness window travels, the application
       // calls this on every step and a test of the driven state would be wasted)
-      setStiffMul(arr) { setM(arr); kDirty = true; done = false; reason = ''; info.done = false; info.reason = ''; resetRest(); kktLast = Infinity; kktSkip = o.restDelay; tauCap = Infinity; prepare(); },
+      setStiffMul(arr) {
+        const wasUniform = mUniform; setM(arr); idleCredit = 0;
+        // the multipliers are taken off (the end of a stiffness wave): the knot springs back — its first free step is a true
+        // displacement-controlled one of a quarter of the trust radius (not a Newton leap), its τ bounds the next steps
+        const release = mUniform && !wasUniform;
+        kDirty = true; done = false; reason = ''; info.done = false; info.reason = ''; resetRest(); kktLast = Infinity; kktSkip = o.restDelay; tauCap = Infinity; tauOsc = Infinity; oscPending = release && o.oscRev > 0; oscTarget = 0.25 * o.capL0 * L0; prevRelax = false; oscCool = 0; tauEvent = Infinity; oscScale = 1;
+        // (a trust radius that rejected steps have collapsed belongs to the old multipliers)
+        { const cp = capOf(dAll); if (release || delta < 1e-4 * cp) delta = cp; }
+        prepDirty = true;         // (prepare() runs once at the next step, however many setters were called before it)
+      },
+      // External force per vertex (flat array of 3·N finite numbers, in the units of the bending force f = −L0²/2·∇Σθ², or
+      // null), added to the bending force of the following steps; the caller recomputes it from rod.x as often as it likes
+      // (the array is copied). While it is set the phase is DRIVEN (SPEC §6): the constraints and the anti-tunnelling rule
+      // hold as in any step, but the bending energy is not tested, the oscillation guard is off, rest is never declared
+      // and no watchdog ends the run — the caller ends the phase with setExt(null), which starts an ordinary relaxation
+      // (a new problem for the rest test, the swelling and the guard). A bad argument throws and changes nothing.
+      setExt(arr) {
+        if (arr === null || arr === undefined) {
+          if (ext === null) return;      // nothing to take off: the engine is not woken
+          ext = null; extBack = 1; drvRej = 0; idleCredit = 0;
+          jamProbes = 0; holdLeft = 0; jamCyc = 0; jamFinal = false; fullTries = 0; g = o.swellMax; estSkip = 0; gEstOk = 0;      // (a jam met under the force proves nothing)
+        } else {
+          if (typeof arr !== 'object' || typeof arr.length !== 'number' || arr.length !== 3 * N) throw new Error('rod.setExt: the force must be a flat array of 3·N = ' + 3 * N + ' numbers');
+          for (let k = 0; k < 3 * N; k++) { const v = arr[k]; if (typeof v !== 'number' || !(v - v === 0)) throw new Error('rod.setExt: component ' + k + ' of the force is not a finite number'); }
+          if (!extBuf) extBuf = new Float64Array(3 * N);
+          for (let k = 0; k < 3 * N; k++) extBuf[k] = arr[k];
+          if (ext === null) { extBack = 1; drvRej = 0; }
+          ext = extBuf;
+        }
+        done = false; reason = ''; info.done = false; info.reason = ''; resetRest(); kktLast = Infinity; kktSkip = o.restDelay; tauCap = Infinity; tauOsc = Infinity; oscPending = false; prevRelax = false; oscCool = 0; tauEvent = Infinity; oscScale = 1;
+        { const cp = capOf(dAll); if (delta < 1e-4 * cp) delta = cp; }
+        prepDirty = true;
+      },
       setTarget(s) {
         if (!(+s > 0) || !(+s < Infinity)) throw new Error('rod.setTarget: the forbidden distance must be a positive finite number (got ' + s + ')');
-        sTarget = +s; if (sEff > sTarget) sEff = sTarget;
+        if (!(+s >= 1e-6 * L0)) throw new Error('rod.setTarget: ' + (+s / L0).toExponential(1) + ' edge lengths is below the supported range (at least 1e-6 of the edge)');
+        sTarget = +s; idleCredit = 0;
+        if (sEff > sTarget) sEff = sTarget;
+        else if (sEff < sTarget) { const s0 = startS(sTarget); if (s0 > sEff) sEff = s0; }     // swelling resumes from the true thickness of the shape
         done = false; reason = ''; info.done = false; info.reason = ''; resetRest(); jamProbes = 0; holdLeft = 0; jamCyc = 0; jamFinal = false; g = o.swellMax;
-        listAcc = Infinity; scan(x, sEff, 2.5 * o.capL0 * L0, RA); rowsVer++; dAll = scDAll; dFar = scDFar; minClear = scClear; info.sEff = sEff;
+        // a new problem for the step regulator too: nothing of the solver state that was tuned to the old contacts survives
+        tauCap = Infinity; slope = 0.6; geoW = 0; y.fill(0); estSkip = 0; gEstOk = 0; noiseSteps = 0; dsForce = true; fresh = true;
+        tauOsc = Infinity; oscPending = false; prevRelax = false; oscCool = 0; tauEvent = Infinity; fullTries = 0; oscScale = 1;
+        if (!(tau >= tauMin) || !(tau <= tauMax)) tau = 1e-2;
+        listAcc = Infinity; geomForce(x, f, true); scan(x, sEff, 2.5 * o.capL0 * L0, RA); rowsVer++; dAll = scDAll; dFar = scDFar; minClear = scClear;
+        delta = capOf(dAll); prepare();
+        info.sEff = sEff; info.E = E; info.dFar = dFar; info.clear = minClear; info.delta = delta;
       }
     };
     return rod;

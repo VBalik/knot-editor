@@ -1,6 +1,7 @@
 // 4.14 (стенд): ТРУДНЫЕ ТРИВИАЛЬНЫЕ УЗЛЫ ИЗ ЛИТЕРАТУРЫ. Диаграмма берётся из out/hard/<name>.json (pd2plink.py: Regina +
 // spherogram), строится в программе как замкнутая ломаная с проходами из PD-кода — без распознавания картинки.
 // HK_FILE=<json> [HK_RUN=1 — Physics и Stir до UK_STIR раз, критерий окружности как в unknot.js] [HK_PNG=<файл> — вид 2D
+// [HK_AUTO=1 — нажать Stir один раз, дальше только автоповтор программы]
 // (нужен KNOT_CANVAS=canvas2d.js)] [HK_SAVE=<json> — конечные 3D-точки] [HK_PROJ=<png> — проекция конечной 3D-формы] [UK_BUD, UK_STIR, UK_THICK/UK_REP/UK_BEND, UK_VERBOSE=1]
 (async ()=>{ const fs=__require('fs'), path=__require('path'), H=global.__H; window.__noAutoSave=true; window.__noWorkers=true; window.__noAutoThick=true;
   const file=process.env.HK_FILE; if(!file) throw new Error('set HK_FILE=out/hard/<name>.json');
@@ -73,7 +74,11 @@
       if(VERB) console.error(J.name, JSON.stringify(out.tries[out.tries.length-1]));
       out.tries[out.tries.length-1].cross=crossPlane();
       if(r.rad<0.08 && r.flat<0.05 && out.tries[out.tries.length-1].cross===0){ done=true; break; }
-      if(attempt===NSTIR) break; if(H.running()) H.play(); if(!window.__knotStir()) break; while(_stir) window.__knotStir(); }
+      if(attempt===NSTIR) break; if(H.running()) H.play();
+      if(process.env.HK_AUTO==='1' && attempt>=1){   // 4.40-exp: после первого нажатия Stir следующие раунды — только те, что программа запускает сама (автоповтор для узла с det 1)
+        const go=window.__stirAutoPending; window.__stirAutoPending=null; if(!go){ out.autoStoppedAfter=attempt; break; } go(); if(!_stir){ out.autoRefusedAfter=attempt; break; } out.autoRounds=(out.autoRounds||0)+1; }
+      else { window.__stirAutoPending=null; if(!window.__knotStir()) break; }
+      while(_stir) window.__knotStir(); }
     out.ok=done; out.N=N; out.det3dEnd=_detRobust(3); out.sec=+((Date.now()-t0)/1000).toFixed(1);
     if(process.env.HK_SAVE){ fs.mkdirSync(path.dirname(process.env.HK_SAVE),{recursive:true}); fs.writeFileSync(process.env.HK_SAVE, JSON.stringify({name:J.name, N, verts:verts.map(v=>[+v.x.toFixed(4),+v.y.toFixed(4),+v.z.toFixed(4)])})); out.saved=process.env.HK_SAVE; }
     if(process.env.HK_PROJ){ try{ out.proj=__require(path.join(process.cwd(),'proj3d.js'))(verts, jacobiEig, process.env.HK_PROJ, +(process.env.HK_PROJ_W||480)); }catch(e){ out.projErr=String(e).slice(0,120); } } }

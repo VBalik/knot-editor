@@ -11,7 +11,7 @@
 // этого сценария (violated: ['crash']), батарея идёт дальше. Код возврата 0 — всё прошло, 1 — есть провалы.
 //
 //   --quick        малые N (S1 64/256; S2, S4, S5, S6, S9, S10 — N = 128; S3 128; S7 trefoil, figure8; S8 unknot50_s1;
-//                  S11 trefoil, rand30), предел 60 с на прогон (без --quick: 300 с и 200000 шагов)
+//                  S11 trefoil, rand30; S12 trefoil, 150 шагов ведения), предел 60 с на прогон (без --quick: 300 с и 200000 шагов)
 //   --input f.json один лифт формата dump_lifts.js через runToRest, полный отчёт с рядом замеров (samples)
 //   --trace f.json вершины каждые M шагов (--trace-every, по умолчанию 10; при > 240 кадров прореживается вдвое)
 //   --opts json    настройки ядра (makeRod opts);  --check-every k — свой шаг эталонных замеров
@@ -682,6 +682,53 @@ const SCENARIOS = {
     process.stderr.write('  S11 ms/step: ' + rows.map(function (q) { return 'N=' + q.N + ' ' + sig(q.ms, 3) + ' (target ' + sig(tgt(q.N), 2) + ')'; }).join(', ') + '\n');
     out.push(summary(ctx, 'S11', 'ms/step table', v, why, mt));
     return out;
+  },
+  // S12 ведомая фаза (SPEC §6): после первого покоя — самоотталкивание нити (repelForce из stirlab.js) через rod.setExt
+  // на каждом шаге; во время ведения G1, G8 и непрерывная проверка прохода прядей — на каждом шаге стендом, эталонный
+  // запрет (G2: clear ≥ 0.90) и инвариант узла (G3) — тоже на каждом шаге; покой при силе не объявляется. Потом
+  // setExt(null) и обычные G1–G8 до покоя; у трилистника Ê покоя — как без ведения (1e-3).
+  S12: function (ctx) {
+    const stir = require('./stirlab.js');
+    if (typeof ctx.engine.makeRod !== 'function') return [];
+    const thin = function (inp) { const w = Math.max(1, 5 - 4 * (inp.meta.crossings || 0) / 100) / 5; return Object.assign({}, inp, { sTarget: inp.sTarget * w, name: inp.name + '+repel' }); };
+    const inputs = ctx.quick ? [thin(gen.loadDump('trefoil'))] : [thin(gen.loadDump('trefoil')), thin(gen.loadDump('rand30'))];
+    return inputs.map(function (inp) {
+      const N = inp.N, F = new Float64Array(3 * N), refInv = lab.knotInvariant(inp.x), isTre = /^trefoil/.test(inp.name);
+      let driving = false, eRest0 = NaN, drvSteps = 0, drvRej = 0, drvDone = 0, drvMinClear = Infinity, drvInvBad = 0, drvMovedMax = 0, noSetExt = false, eDrvMax = 0;
+      const drive = {
+        steps: ctx.quick ? 150 : 300,
+        before: function (rod, t) {
+          if (typeof rod.setExt !== 'function') { noSetExt = true; return; }
+          if (t === 0) eRest0 = lab.normE(rod.x);
+          driving = true;
+          stir.repelForce(rod.x, N, rod.L0, 4 * inp.sTarget, 8, 100, F);
+          rod.setExt(F);
+        },
+        after: function (rod) { driving = false; if (typeof rod.setExt === 'function') rod.setExt(null); }
+      };
+      return runCase(ctx, 'S12', inp, {
+        drive, allowJam: true,
+        onStep: function (rod, step, x, info) {
+          if (!driving) return;
+          drvSteps++; if (info && info.rejected) drvRej++; if (rod.done) drvDone++;
+          if (info && info.moved > drvMovedMax) drvMovedMax = info.moved;
+          const c = lab.clearance(x, rod.sEff).clear, inv = lab.knotInvariant(x), e = lab.normE(x);
+          if (c < drvMinClear) drvMinClear = c;
+          if (inv.ok && !lab.sameKnotInvariant(refInv, inv)) drvInvBad++;
+          if (e > eDrvMax) eDrvMax = e;
+        }
+      }, function (res, add) {
+        const mt = res.metrics;
+        mt.drvSteps = drvSteps; mt.drvRejected = drvRej; mt.drvMinClear = sig(drvMinClear, 7); mt.drvMovedMax = sig(drvMovedMax / mt.L0, 3); mt.normERest0 = sig(eRest0, 7); mt.normEDrivenMax = sig(eDrvMax, 5);
+        if (noSetExt) { add('noSetExt', 'the engine has no setExt'); return; }
+        if (drvSteps < drive.steps) add('driveShort', 'only ' + drvSteps + ' driven steps of ' + drive.steps);
+        if (drvDone > 0) add('doneWhileDriven', 'rest declared on ' + drvDone + ' driven steps');
+        if (!(drvMinClear >= 0.90)) add('G2', 'clear ' + sig(drvMinClear) + ' during the driven phase');
+        if (drvInvBad > 0) add('G3', 'knot invariant changed on ' + drvInvBad + ' driven steps');
+        if (!mt.detOk) add('det', 'det ' + mt.det);
+        if (isTre && mt.done && !(Math.abs(mt.normE / eRest0 - 1) <= 1e-3)) add('E-return', 'Ê at rest ' + mt.normE + ' after the driven phase, ' + sig(eRest0, 7) + ' before it');
+      });
+    });
   }
 };
 
