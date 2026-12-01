@@ -85,6 +85,87 @@ function centroid(x) {
   return [cx / N, cy / N, cz / N];
 }
 
+// G3, точная часть: за один шаг (вершины идут по прямой от старого положения к новому) никакие два несмежных отрезка
+// (cd ≥ 2) не должны пройти друг сквозь друга. Инвариант узла этого не видит, если тип узла не изменился (тривиальный
+// узел остался тривиальным) или если прядь прошла туда и обратно между замерами.
+// Список близких пар отрезков (расстояние < cut) перестраивается, когда накопленное смещение съело половину запаса:
+// пара вне списка была дальше cut, с тех пор каждая точка сдвинулась не больше чем на cum, значит, сейчас она дальше
+// cut − 2·cum и за шаг со смещением m ≤ cut/2 − cum пересечься не может. Для пары из списка: расстояние между
+// точками отрезков меняется за шаг не больше чем на V = max по концам |D_a − D_c| (относительное смещение концов);
+// d > V — пересечения нет, иначе «осторожное продвижение» по времени шага: t += d(t)/V, пока t < 1; d(t) ≤ 1e-6·L0 —
+// пряди сошлись (прошли друг сквозь друга или коснулись осями).
+function makeSweep(N, L0) {
+  let pi = new Int32Array(1024), pj = new Int32Array(1024), pd = new Float64Array(1024), np = 0, cut = 0, cum = Infinity;
+  const tmp = new Float64Array(12), dn = new Float64Array(N), mid = new Float64Array(3 * N), hl = new Float64Array(N);
+  const st = { builds: 0, pairsMax: 0, exact: 0, ccd: 0, uncertain: 0, ms: 0 };
+  function push(i, j, d) {
+    if (np === pi.length) { const a = new Int32Array(2 * np), b = new Int32Array(2 * np), c = new Float64Array(2 * np); a.set(pi); b.set(pj); c.set(pd); pi = a; pj = b; pd = c; }
+    pi[np] = i; pj[np] = j; pd[np] = d; np++;
+  }
+  function build(x, cutoff) {
+    np = 0; cut = cutoff; cum = 0; st.builds++;
+    let hmax = 0;
+    for (let i = 0; i < N; i++) {
+      const a = 3 * i, b = 3 * ((i + 1) % N);
+      mid[a] = 0.5 * (x[a] + x[b]); mid[a + 1] = 0.5 * (x[a + 1] + x[b + 1]); mid[a + 2] = 0.5 * (x[a + 2] + x[b + 2]);
+      hl[i] = 0.5 * Math.hypot(x[b] - x[a], x[b + 1] - x[a + 1], x[b + 2] - x[a + 2]); if (hl[i] > hmax) hmax = hl[i];
+    }
+    const inv = 1 / (cutoff + 2 * hmax), cells = new Map(), key = function (ix, iy, iz) { return ix * 4194304 + iy * 2048 + iz; };   // столкновения ключей лишь добавляют кандидатов
+    const cx = new Int32Array(N), cy = new Int32Array(N), cz = new Int32Array(N);
+    for (let i = 0; i < N; i++) {
+      cx[i] = Math.floor(mid[3 * i] * inv); cy[i] = Math.floor(mid[3 * i + 1] * inv); cz[i] = Math.floor(mid[3 * i + 2] * inv);
+      const k = key(cx[i], cy[i], cz[i]); let b = cells.get(k); if (!b) { b = []; cells.set(k, b); } b.push(i);
+    }
+    for (let i = 0; i < N; i++) for (let ax = -1; ax <= 1; ax++) for (let ay = -1; ay <= 1; ay++) for (let az = -1; az <= 1; az++) {
+      const b = cells.get(key(cx[i] + ax, cy[i] + ay, cz[i] + az)); if (!b) continue;
+      for (let q = 0; q < b.length; q++) {
+        const j = b[q]; if (j <= i) continue;
+        const cd = j - i < N - (j - i) ? j - i : N - (j - i); if (cd < 2) continue;
+        if (cx[j] !== cx[i] + ax || cy[j] !== cy[i] + ay || cz[j] !== cz[i] + az) continue;   // чужая ячейка под тем же ключом: её пара найдётся в своей
+        const mx = mid[3 * i] - mid[3 * j], my = mid[3 * i + 1] - mid[3 * j + 1], mz = mid[3 * i + 2] - mid[3 * j + 2], lim = cutoff + hl[i] + hl[j];
+        if (mx * mx + my * my + mz * mz >= lim * lim) continue;
+        const d = lab.segSeg(x, i, j).d; if (d < cutoff) push(i, j, d);
+      }
+    }
+    if (np > st.pairsMax) st.pairsMax = np;
+  }
+  // prev — вершины до шага, D — смещения за шаг, m — наибольшее смещение вершины; возвращает null или {i, j, t, d0}
+  function check(prev, D, m) {
+    if (!(m > 0)) return null;
+    const t0 = hr();
+    if (!(cum + m < 0.5 * cut)) build(prev, Math.max(3 * L0, 12 * m));
+    for (let v = 0; v < N; v++) dn[v] = Math.sqrt(D[3 * v] * D[3 * v] + D[3 * v + 1] * D[3 * v + 1] + D[3 * v + 2] * D[3 * v + 2]);
+    let hit = null;
+    for (let q = 0; q < np && !hit; q++) {
+      const i = pi[q], j = pj[q], i1 = i + 1 === N ? 0 : i + 1, j1 = j + 1 === N ? 0 : j + 1;
+      const mi = dn[i] > dn[i1] ? dn[i] : dn[i1], mj = dn[j] > dn[j1] ? dn[j] : dn[j1];
+      if (pd[q] - 2 * cum > mi + mj) continue;
+      let V = 0;
+      for (let e = 0; e < 4; e++) {
+        const a = 3 * (e < 2 ? i : i1), c = 3 * (e % 2 ? j1 : j), wx = D[a] - D[c], wy = D[a + 1] - D[c + 1], wz = D[a + 2] - D[c + 2], w = wx * wx + wy * wy + wz * wz;
+        if (w > V) V = w;
+      }
+      V = Math.sqrt(V);
+      const d0 = lab.segSeg(prev, i, j).d; st.exact++;
+      if (d0 > V) continue;
+      st.ccd++;
+      let t = 0, res = -2;
+      for (let it = 0; it < 400; it++) {
+        for (let k = 0; k < 3; k++) { tmp[k] = prev[3 * i + k] + t * D[3 * i + k]; tmp[3 + k] = prev[3 * i1 + k] + t * D[3 * i1 + k]; tmp[6 + k] = prev[3 * j + k] + t * D[3 * j + k]; tmp[9 + k] = prev[3 * j1 + k] + t * D[3 * j1 + k]; }
+        const d = lab.segSeg(tmp, 0, 2).d;
+        if (!(d > 1e-6 * L0)) { res = t; break; }
+        t += d / V;
+        if (t >= 1) { res = -1; break; }
+      }
+      if (res === -2) st.uncertain++; else if (res >= 0) hit = { i, j, t: res, d0 };
+    }
+    cum += m;
+    st.ms += hr() - t0;
+    return hit;
+  }
+  return { check, stats: st };
+}
+
 // ---------------------------------------------------------------- общий прогон
 
 // input: {name, x, N, sTarget, expect:{det, unknot}, stiffMul?}.
@@ -107,10 +188,13 @@ function runToRest(engine, input, limits) {
   const L0 = rod.L0, form = rod.energyForm, Rring = N * L0 / (2 * Math.PI);
   if (['theta2', 'cos', 'tan'].indexOf(form) < 0) throw new Error('engine reports unknown energyForm: ' + form);
   const setStiff = function (arr) { curStiff = arr ? Float64Array.from(arr) : null; rod.setStiffMul(arr); };
+  // G1: длина нити — та, что у входа (SPEC §2: L0 = периметр/N). Без этого ядро могло бы тихо удлинить нить.
+  if (!(Math.abs(L0 / inputEdge.L0 - 1) <= 1e-6)) flag('G1', 'rod.L0 = ' + sig(L0 / inputEdge.L0, 9) + ' x input perimeter/N (the thread length was changed)');
+  const sweep = limits.noSweep ? null : makeSweep(N, L0);
 
   let kCheck = limits.checkEvery || checkEvery(N);
   const prev = Float64Array.from(rod.x);
-  const WIN = 50, ring = [];
+  const WIN = 50, ring = [], hann = new Float64Array(WIN);
   for (let i = 0; i < WIN; i++) ring.push(new Float64Array(n3));
   const IDLE = 301, idleBuf = new Float64Array(IDLE);
   let idleSum = 0, idleN = 0, idleRun = 0, idleMax = 0, g7MinMean = Infinity;
@@ -121,7 +205,7 @@ function runToRest(engine, input, limits) {
   let ePrev = lab.bendEnergy(prev, form, curStiff), ePrevOk = reached === 0 && equalizedAt === 0;
   let sPrev = rod.sEff, sTargetPrev = rod.sTarget;
   let minClear = Infinity, minClearStep = -1, edgeErrMax = 0, movedMax = 0, maxJ = 0, nJ = 0, maxJRev = 0, maxRev = 0, curvedJ = 0;
-  let rises = 0, riseMax = 0, invUncertain = 0, movedMismatch = 0, lastClear = NaN;
+  let rises = 0, riseMax = 0, invUncertain = 0, movedMismatch = 0, lastClear = NaN, maxZ = 0, maxZTop = 0, maxZStep = -1;
   let stopReason = '', restCount = 0, driveLeft = 0, driveState = limits.drive ? 'wait' : 'none', firstRestStep = -1;
   const omega = [0, 0, 0], c0 = centroid(prev);
   const samples = [];
@@ -172,6 +256,30 @@ function runToRest(engine, input, limits) {
       }
     }
     const rev = wAll > 0 ? wRev / wAll : 0;
+    // амплитуда колебания с периодом 2 шага поперёк пути вершины: x_t = гладкий путь + (−1)^t·a даёт смещения
+    // Δ_t = гладкая часть ∓ 2a·(−1)^t. Берётся часть Δ_t поперёк местного направления пути τ_t ∝ Δ_{t−1} + 2Δ_t + Δ_{t+1}
+    // (в этой сумме колебание с периодом 2 сокращается; неровный шаг по времени вдоль кривого пути поперечной части не
+    // даёт), затем a = |Σ w_t(−1)^t e_t| / 2Σw_t с окном Ханна w_t (гасит вклад гладкой части).
+    // zRms — среднеквадратичное по вершинам, zTop — наибольшее; в единицах L0.
+    let z2 = 0, zmx = 0;
+    if (n >= 12) {
+      const nn = n - 2; let sw = 0;
+      for (let t = 0; t < nn; t++) { const w = Math.sin(Math.PI * (t + 0.5) / nn); hann[t] = (t % 2 ? -1 : 1) * w * w; sw += w * w; }
+      for (let i = 0; i < N; i++) {
+        const k = 3 * i; let ax = 0, ay = 0, az = 0;
+        for (let t = 1; t + 1 < n; t++) {
+          const p = win[t - 1], c = win[t], q = win[t + 1], h = hann[t - 1];
+          const tx = p[k] + 2 * c[k] + q[k], ty = p[k + 1] + 2 * c[k + 1] + q[k + 1], tz = p[k + 2] + 2 * c[k + 2] + q[k + 2], tt = tx * tx + ty * ty + tz * tz;
+          const f = tt > 0 ? (c[k] * tx + c[k + 1] * ty + c[k + 2] * tz) / tt : 0;
+          ax += h * (c[k] - f * tx); ay += h * (c[k + 1] - f * ty); az += h * (c[k + 2] - f * tz);
+        }
+        const z = (ax * ax + ay * ay + az * az) / (4 * sw * sw);
+        z2 += z; if (z > zmx) zmx = z;
+      }
+    }
+    const zRms = Math.sqrt(z2 / N) / L0, zTop = Math.sqrt(zmx) / L0;
+    if (zRms > maxZ) { maxZ = zRms; maxZStep = step; }
+    if (zTop > maxZTop) maxZTop = zTop;
     if (j.J > maxJ) { maxJ = j.J; maxJRev = rev; }
     if (rev > maxRev) maxRev = rev;
     if (j.J > 0.2) {
@@ -201,6 +309,10 @@ function runToRest(engine, input, limits) {
       flag('G8', 'NaN/Inf at step ' + step); stopReason = 'nan'; break;
     }
     moved = Math.sqrt(moved);
+    if (sweep) {
+      const hit = sweep.check(prev, D, moved);
+      if (hit) flag('G3', 'segments ' + hit.i + ' and ' + hit.j + ' pass through each other during step ' + step + ' (at ' + sig(100 * hit.t, 3) + ' % of the step; distance before the step ' + sig(hit.d0 / L0, 3) + '·L0)');
+    }
     if (moved > movedMax) movedMax = moved;
     if (moved > 0.6 * L0) flag('G8', 'moved ' + sig(moved / L0, 3) + '·L0 at step ' + step);
     if (info && Math.abs(info.moved - moved) > 0.1 * moved + 1e-9 * L0) movedMismatch++;
@@ -279,6 +391,9 @@ function runToRest(engine, input, limits) {
   if (!done) flag('noDone', 'no rest: ' + stopReason + ' after ' + step + ' steps');
   if (done && rod.reason === 'stalled') flag('stalled', 'engine stopped without equilibrium (reason stalled)');
   if (done && rod.reason === 'jammed' && !limits.allowJam) flag('jammed', 'thread does not fit: sEff/sTarget = ' + sig(rod.sEff / rod.sTarget, 4));
+  // покой тоньше заданного допустим только как честный 'jammed' (SPEC §1, §5: sEff достигает sTarget точно); иначе ядро,
+  // которое вообще не набухает, проходило бы всё (G4 и G5 считаются только после sEff = sTarget)
+  if (done && rod.reason !== 'jammed' && !(rod.sEff >= rod.sTarget)) flag('sEffShort', 'rest declared (' + (rod.reason || 'no reason') + ') at sEff/sTarget = ' + sig(rod.sEff / rod.sTarget, 6) + ' < 1');
   let fin = null;
   if (stopReason !== 'nan') {
     fin = check(done);
@@ -324,6 +439,8 @@ function runToRest(engine, input, limits) {
   m.normE0 = sig(lab.normE(x0), 7);
   m.minClear = sig(minClear, 7); m.minClearStep = minClearStep;
   m.maxJ = sig(maxJ, 3); m.maxJRev = sig(maxJRev, 3); m.maxRev = sig(maxRev, 3); m.jWindows = nJ; m.jCurvedWindows = curvedJ;
+  m.maxZ = sig(maxZ, 3); m.maxZTop = sig(maxZTop, 3); m.maxZStep = maxZStep;
+  if (sweep) { const q = sweep.stats; m.sweep = { builds: q.builds, pairsMax: q.pairsMax, exact: q.exact, ccd: q.ccd, uncertain: q.uncertain, share: sig(q.ms / Math.max(1e-9, hr() - tStart), 2) }; }
   m.edgeErrMax = sig(edgeErrMax, 3);
   m.idleMax = idleMax; m.idleMinMean = g7MinMean === Infinity ? null : sig(g7MinMean / L0, 3);
   m.movedMax = sig(movedMax / L0, 3);

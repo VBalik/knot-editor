@@ -898,6 +898,7 @@ document.getElementById('clear').onclick=()=>{ _smoothCap=1000;
   raw=[]; smooth=[]; crossings=[]; closedCurve=false; drawing=false;
   stopPhysics('');
   parCancel(true); verts=[]; msWinsClear(); _msPaused=false; pillIdle(); stirCancel(); stirEnable(false); _stirWarn=''; _stirNote=''; _stirEv=[]; _msCarry=null; _msOffset=0; _spRound=0;
+  if(PHYS_ENGINE==='rod'){ _inflate=1; _thickFit=1; _rod=null; _rodFor=null; }   // 4.39-exp: доля набухания / посадки стёртого узла не переходит на следующий
   { const play=document.getElementById('play'); if(play) play.disabled=false; }
   if(tubeMesh){ tubeMesh.geometry.dispose(); knotGroup.remove(tubeMesh); tubeMesh=null; }
   document.getElementById('hint').textContent='Press and drag. Return to the start circle to close the curve.';
@@ -1834,6 +1835,7 @@ function initVerts3D(fn){
   if(tl>1e-6){ const f=(N*L0)/tl; for(const v of verts) v.multiplyScalar(f); }
   resampleEqualArc();
   recenter();
+  updateGeomUnits();   // 4.39-exp: ресэмпл меняет L0 — радиус трубки берётся от нового ребра (пресеты рисовались на ~1e-5 мимо заданной толщины; только отрисовка, физика tubeRadius не читает)
 }
 
 // РАВНОДУГОВОЙ РЕСЭМПЛ замкнутой ломаной (на месте): та же кривая, но вершины
@@ -2183,6 +2185,9 @@ function buildKnot3D(){
   msWinsClear();               // окна результатов прежней диаграммы
   _L0base=0; _shrink=null;   // 4.30-exp: новый узел — своя длина нити
   if((_hern||_sw||_bub) && running) stopPhysics('');   // 4.22-exp (ревью): пресет / картинка во время S — грыжа идёт в главном потоке, её прогон остановить, иначе спуск продолжался бы на новом узле с чужим _runDet под кнопкой «▶ Physics»
+  if(PHYS_ENGINE==='rod'){   // 4.39-exp (три ревью)
+    if(running && !_par) stopPhysics('');   // новый узел (пресет, Random, картинка, правка рисунка) во время идущего последовательного счёта — прогон остановить, как при S: иначе серия доигрывалась на новом узле с чужим _runDet под статусом «knot built», а следующее Physics удваивало окна
+    _inflate=1; _thickFit=1; }               // доля набухания (пауза посреди набухания) и доля посадки относились к прежней нити — новая в покое рисуется полной толщины
   _msPaused=false; pillIdle(); stirCancel(); stirEnable(false); _stirWarn=''; _stirNote=''; _stirEv=[]; parCancel(true); _msCarry=null; _msOffset=0; _spRound=0; // серия прошлого прогона закончена
   updateThickScale();          // толщина под сложность диаграммы
   updateKnotType();            // тривиальный узел? → релаксация в окружность
@@ -3478,6 +3483,14 @@ let bendCoef=9, bendPow=2, repCoef=10, repPow=2, thickCoef=5;   // ползун�
 let PHYS_ENGINE=(typeof window!=='undefined' && window.__physEngine==='old')? 'old' : 'rod';
 let _rod=null, _rodFor=null, _rodMul=null, _rodInfo=null, _rodEndNote='', _rodReason='', _rodErr='', _rodAmp=0, _liftFreshOf=null, _dbgOldEG=0;   // ядро попытки; массив вершин, для которого оно создано; множители жёсткости Stir; info последнего шага; пометка и причина конца попытки; размер стартового возмущения; свежий лифт; счётчик вызовов старой энергии
 let ROD_CAP_MIN=50000, ROD_CAP_PER_N=60;   // страховка: попытка не длиннее max(ROD_CAP_MIN, ROD_CAP_PER_N·N) шагов (покой обязано объявить само ядро)
+let _msBad=[], _rodStarts=0;   // _msBad[слот] — попытка серии оборвана сбоем ядра (в зачёт не идёт); _rodStarts — счётчик стартов попыток (animate: старт следующей попытки и её первый шаг — в разных кадрах)
+// ПОПЫТКА ПРИ ДРУГОЙ ТОЛЩИНЕ (4.39-exp, ревью стенда): в режиме rod запретное расстояние 3·D — жёсткое, поэтому попытка, посчитанная
+// при другом положении Thick (её ключ ≠ нынешнего constsKey()), с нынешними несравнима: у тонкой нити Ê всегда ниже, и «Min» с чужим
+// ключом рисовался бы трубкой новой толщины с нарушенным запретом. Такая попытка остаётся окном с подписью «Thick N», в «Min» и в
+// _msBest не идёт, после Stir переносится вне зачёта. Прежняя физика (PHYS=old) — без изменений (2.40: ключ — только запись)
+function keyOff(k){ return PHYS_ENGINE==='rod' && k!==undefined && k!==null && String(k)!==constsKey(); }
+function keyNote(keys){ let n=0, m=0; for(const k of keys){ if(k===undefined) continue; m++; if(keyOff(k)) n++; }   // сколько законченных попыток посчитано при другой толщине
+  return n>0? ' · '+n+' of '+m+(m===1?' try':' tries')+' computed at another Thick. (not compared)' : ''; }
 let settleCount=0;
 const COLLIDE_D=1.6;        // толщина проволоки в единицах L0 (см. thickD)
 const REP_SKIP=3;           // ближе стольких рёбер по нити — не «чужая» прядь
@@ -3693,7 +3706,8 @@ let _ePrev=-1, _energyDirty=true;
 // доли шагов от средней длины уже завершённых стартов (1500 шагов, пока их нет)
 let _progRound=0, _progF0=0, _msSteps=[];
 function fmtE(e){ return (typeof e==='number' && isFinite(e) && e>=0) ? e.toPrecision(3) : '—'; }
-function minEAll(){ if(_par) return _msBest? _msBest.E : Infinity; let m=_msBest? _msBest.E : Infinity; if(_inflate>=1 && !_kBmul && isFinite(_ePrev) && _ePrev>=0){ const e=normE(); if(betterRes(e, _thickFit, m, _msBest? thickOf(_msBest) : 1)) m=e; } return m; }
+function minEAll(){ const B=(_msBest && !keyOff(_msBest.key))? _msBest : null;   // rod: рекорд, посчитанный при другой толщине, в «min» не показывается
+  if(_par) return B? B.E : Infinity; let m=B? B.E : Infinity; if(_inflate>=1 && !_kBmul && isFinite(_ePrev) && _ePrev>=0){ const e=normE(); if(betterRes(e, _thickFit, m, B? thickOf(B) : 1)) m=e; } return m; }
 function progressPct(){ if(_par) return Math.max(0, Math.min(99, Math.floor(100*(_par.done+parProgress()*_par.active.size)/Math.max(1,_par.total||_par.K))));
   const k=_runUnknot ? Math.max(1,_msRound+1) : Math.max(1,_msK);   // тривиальный узел: окружность обычно на первом старте
   return Math.max(0, Math.min(99, Math.floor(100*(_msRound+_progRound)/k))); }
@@ -3712,7 +3726,7 @@ function progUpdate(fRel, ftolEff){
 function fmtRange(r){ return r>=9.5? String(Math.round(r)) : r.toFixed(1); }
 function pLabel(){ return 'P (Physics)'+(_spRound>0? ' · round '+_spRound+' after S' : ''); }   // 4.36-exp: процесс и номер раунда S→P
 function pPhase(){   // 4.36-exp: фаза попытки P с номером и собственным процентом: 1 opening contacts → 2 annealing → 3 settling (+ сжатие нити после Stir 1)
-  if(PHYS_ENGINE==='rod') return (_inflate<1)? 'phase 1/2: swelling '+Math.floor(100*_inflate)+'%' : 'phase 2/2: straightening, step '+Math.max(0, stepCounter-_stepInflDone);   // 4.39-exp: нить набухает до полной толщины, раздвигая пряди, затем распрямляется до покоя
+  if(PHYS_ENGINE==='rod') return (_inflate<1)? 'swelling '+Math.floor(100*_inflate)+'%' : 'straightening, step '+Math.max(0, stepCounter-_stepInflDone);   // решение ведущего: без «phase 1/2:» — строка должна читаться и при окне 1100 px   // 4.39-exp: нить набухает до полной толщины, раздвигая пряди, затем распрямляется до покоя
   const tot=(_annUsed||_kBmul)? 3 : 2, last=tot;
   let ph;
   if(_inflate<1) ph='phase 1/'+tot+': opening contacts '+Math.round(100*_inflate)+'%';
@@ -3726,7 +3740,7 @@ function runStatus(){
   if(_par){ const p=_par.preview; const m=_msBest? _msBest.E : Infinity;
     const doneSlots=_msEnergies.slice(0,_par.K+_msOffset).reduce((n,e)=>n+(e!==undefined?1:0),0);
     let s=pLabel()+' · tries '+doneSlots+'/'+(_par.K+_msOffset)+' done, '+_par.active.size+' running · '+progressPct()+'%';
-    if(PHYS_ENGINE==='rod'){ if(p && p.inflate<1) s+=' · phase 1/2: swelling '+Math.floor(100*p.inflate)+'%'; else if(p) s+=' · phase 2/2: straightening, step '+((p.sstep>=0? p.sstep : p.steps)|0); }
+    if(PHYS_ENGINE==='rod'){ if(p && p.inflate<1) s+=' · swelling '+Math.floor(100*p.inflate)+'%'; else if(p) s+=' · straightening, step '+((p.sstep>=0? p.sstep : p.steps)|0); }
     else if(p && p.inflate<1) s+=' · phase 1: opening contacts '+Math.round(100*p.inflate)+'%'; else if(p && p.stiff) s+=' · phase 2: annealing ×'+p.stiff; else if(p) s+=' · phase 3: settling';
     s+=' · E '+fmtE(p? p.E : (_msSel && isFinite(_msSel.E)? _msSel.E : NaN))+' · min '+fmtE(m);   // без слежения (кликом выбрана законченная попытка) — её энергия
     if(PHYS_ENGINE==='rod' && p && p.motion>=0) s+=' · motion '+fmtMotion(p.motion)+' edge/step';
@@ -3736,17 +3750,18 @@ function runStatus(){
     return _stirWarn+s+_runNote+_fbNote+_stirNote; }
   let s=pLabel();
   if(_msK+_msOffset>1) s+=' · try '+(_msRound+1+_msOffset)+'/'+(_msK+_msOffset);
-  s+=' · '+progressPct()+'% · '+pPhase()+' · E '+fmtE(shownE())+' · min '+fmtE(minEAll())+(PHYS_ENGINE==='rod'? (running? ' · motion '+fmtMotion(_dbgMoved/Math.max(1e-12,L0))+' edge/step' : '') : isFinite(_frzMean)? ' · motion '+(_frzMean*100).toFixed(2)+'% R per '+FREEZE_WIN+' steps' : '')+' · N '+N;   // 4.38-exp: среднее смещение вершин за окно сторожа (порог '+FREEZE_MEAN_FRAC·100+' %)
+  s+=' · '+progressPct()+'% · '+pPhase()+' · E '+fmtE(shownE())+' · min '+fmtE(minEAll())+(PHYS_ENGINE==='rod'? (running? ' · motion '+fmtMotion(_dbgMoved/Math.max(1e-12,L0))+' edge/step' : '') : isFinite(_frzMean)? ' · motion '+(_frzMean*100).toFixed(2)+'% R per '+FREEZE_WIN+' steps' : '')+(PHYS_ENGINE==='rod'? '' : ' · N '+N);   // rod: без «N nnn» (решение ведущего: строка «P (Physics) · try i/K · NN% · swelling NN% · E x · min y · motion z edge/step» помещается в окно 1100 px)   // 4.38-exp: среднее смещение вершин за окно сторожа (порог '+FREEZE_MEAN_FRAC·100+' %)
   if(_thickFit<0.995) s+=(PHYS_ENGINE==='rod'? ' · thread at '+fmtThick(_thickFit)+' of the set thickness' : _thickGrow>0? ' · trying '+fmtThick(_thickFit)+' thick' : ' · thinned to '+fmtThick(_thickFit)+' to fit');
   if(_stirPins) s+=' · phase 1: '+_stirPins.length+' loops pinned'; else if(_phase3==='ok') s+=' · phase 3: back to N0'; else if(_phase2) s+=' · phase 2';   // пины Stir (фаза 1) / свободный отжиг после снятия (фаза 2) / возврат к N0 вершинам (фаза 3)
   if(_parMixed) s+=' · settings changed: finishing with the new settings';
   return _stirWarn+_liftWarn+s+_runNote+_fbNote+_stirNote;
 }
 function finalStatus(){   // итог по ТЗ: «Min: <минимум> (1: E₁, 2: E₂, …)»; заклинившие попытки — «—»
-  const list=_msEnergies.length? Array.from(_msEnergies) : [(_inflate<1? Infinity : normE())];   // 4.38-exp: одиночная попытка — тоже стандартная Ê   // заклинивший/незавершённый — «—» на своём номере
+  const list=_msEnergies.length? Array.from(_msEnergies) : [((_inflate<1 || (PHYS_ENGINE==='rod' && _rodReason==='error'))? Infinity : normE())];   // rod: одиночная попытка, оборванная сбоем ядра, — не результат («—»)   // 4.38-exp: одиночная попытка — тоже стандартная Ê   // заклинивший/незавершённый — «—» на своём номере
   const th=_msEnergies.length? list.map((e,i)=>(_msThick[i]>0? _msThick[i] : 1)) : [_thickFit];
-  let bi=-1; for(let i=0;i<list.length;i++){ const e=list[i]; if(!(isFinite(e) && e>=0)) continue; if(bi<0 || betterRes(e, th[i], list[bi], th[bi])) bi=i; }   // лучший: толще, при равной толщине — ниже энергия
-  const tag=i=>th[i]<0.995? '@'+fmtThick(th[i]) : '';
+  const off=i=>(_msEnergies.length>0 && keyOff(_msKey[i]));   // 4.39-exp (rod): попытка посчитана при другой толщине — в списке с пометкой [Thick N], в «Min» не идёт
+  let bi=-1; for(let i=0;i<list.length;i++){ const e=list[i]; if(!(isFinite(e) && e>=0) || off(i)) continue; if(bi<0 || betterRes(e, th[i], list[bi], th[bi])) bi=i; }   // лучший: толще, при равной толщине — ниже энергия
+  const tag=i=>(th[i]<0.995? '@'+fmtThick(th[i]) : '')+(off(i)? ' [Thick '+_msKey[i]+']' : '');
   return 'P done'+(_spRound>0? ' (round '+_spRound+' after S)' : '')+' · Min: '+(bi<0? fmtE(Infinity) : fmtE(list[bi])+tag(bi))+' ('+list.map((e,i)=>(i+1)+': '+((isFinite(e)&&e>=0)? fmtE(e)+tag(i) : '—')).join(', ')+')';
 }
 let _dbgMoved=0, _dbgCap=0, _dbgAttempt=0, _dbgEnStable=false, _dbgDE=0, _dbgDetReverts=0;
@@ -4633,7 +4648,7 @@ function stirRemapLift(seed){   // выворачивание S0 в отдель
   if(r){ f=new Float32Array(N*3); for(let i=0;i<N;i++){ f[3*i]=verts[i].x; f[3*i+1]=verts[i].y; f[3*i+2]=verts[i].z; } }
   _stirSetVerts(keep, L0k); return f;   // N мог измениться (поправка F)
 }
-function rodMulOff(){ if(_rodMul){ _rodMul=null; if(_rod) _rod.setStiffMul(null); } }   // 4.39-exp: снять множители жёсткости Stir с ядра ROD
+function rodMulOff(){ if(_rodMul){ _rodMul=null; if(_rod){ try{ _rod.setStiffMul(null); }catch(e){} } } }   // 4.39-exp: снять множители жёсткости Stir с ядра ROD
 function stirCancel(){ if((_hern||_bub) && _L0base && L0>_L0base && HERN.stretchBack) _shrink={target:_L0base}; _hern=null; _bub=null; if(_sw){ _sw=null; profilesClear(); _annHard=false; rodMulOff(); } _stirS0=null; _stirHoles=[]; _stirN0=0; _stirPins=null; _pinsFresh=false; _pinPos=null; _pinMob=null; _stirPending=null; physChgCancel(); if(!_stir) return; _stir=null; _stirX0=null; const p=document.getElementById('play'); if(p){ p.disabled=false; p.textContent='Physics'; p.classList.remove('stir'); } _playStir=false; }
 let _playStir=false;        // единая кнопка: после финала серии «▶ Physics» становится «Stir»
 function stirEnable(on){ const b=document.getElementById('play'); if(!b) return; _playStir=false;   // 4.33-exp: Stir — отдельные синие кнопки Stir 1 / Stir 2; кнопка Physics остаётся зелёной
@@ -4819,13 +4834,13 @@ function hernStep(){   // шаг S из цикла Stir (стенд: __knotStir;
    _kBmul[i] = M^g(i), g — сумма гауссовых колоколов (σ = width·N/2, обрезано до 1). Отталкивание — с ползунка.
    Шаг делает обычная физика P; после хода (SWAVE.passes обходов каждой волны) — стандартная серия P с волнами.
    ============================================================================ */
-const SWAVE={M:10000, width:0.01, waves:1, dir:'same', speed:0.1, passes:1, phase:null};   // 4.28-exp: конфигурация W1 — победитель серии 12 раундов (5 из 8 прогонов Хакена до ≤5 пересечений; контроль 4.20 — 0 из 8)   // dir: 'same' | 'alt' | 'rand'; phase — старт волны k в точке (k+phase)·N/K (null — случайный сдвиг)
+const SWAVE={M:10000, width:0.01, waves:1, dir:'same', speed:(PHYS_ENGINE==='rod'? 1 : 0.1), passes:1, phase:null};   // 4.39-exp (rod, решение ведущего): 1 вершина за шаг — обход узла = N шагов ядра (при 0.1 обход rand30 занимал минуты: шаг под окном ×10⁴ вдвое дороже обычного); прежняя физика — 0.1   // 4.28-exp: конфигурация W1 — победитель серии 12 раундов (5 из 8 прогонов Хакена до ≤5 пересечений; контроль 4.20 — 0 из 8)   // dir: 'same' | 'alt' | 'rand'; phase — старт волны k в точке (k+phase)·N/K (null — случайный сдвиг)
 let _sw=null;
 window.__swCfg=(o)=>{ if(o) Object.assign(SWAVE, o); return SWAVE; };
 function swInit(){ swSetup(false); }
 function swSetup(combo){   // combo — внутри hernInit (физика уже запущена грыжами, ход волн бесконечен до конца грыж)
   const n=N, K=Math.max(1, Math.round(SWAVE.waves)), sig=Math.max(1, SWAVE.width*n/2), waves=[];
-  for(let k=0;k<K;k++){ const dir=SWAVE.dir==='alt'? (k%2? 1:-1) : SWAVE.dir==='rand'? (Math.random()<0.5? -1:1) : 1; waves.push({c:((k+(SWAVE.phase!==null? SWAVE.phase : Math.random()))*n/K)%n, dir, v:SWAVE.speed}); }
+  for(let k=0;k<K;k++){ const dir=SWAVE.dir==='alt'? (k%2? 1:-1) : SWAVE.dir==='rand'? (Math.random()<0.5? -1:1) : 1; const c0=((k+(SWAVE.phase!==null? SWAVE.phase : Math.random()))*n/K)%n; waves.push({c:(PHYS_ENGINE==='rod' && SWAVE.speed===Math.round(SWAVE.speed))? Math.floor(c0) : c0, dir, v:SWAVE.speed}); }   // rod: при целой скорости центр окна стоит на вершине — пик множителя ровно M на каждом стыке по очереди (при дробной фазе и шаге в 1 вершину пик навсегда оставался бы M^0.93…M)
   const travel=SWAVE.passes*n, maxSteps=Math.round(travel/Math.max(1e-6,SWAVE.speed))+1;
   _sw={waves, K, sig, lnM:Math.log(Math.max(1,SWAVE.M)), travel, maxSteps, i:0, gone:0, t0:(typeof performance!=='undefined'? performance.now():Date.now())};
   if(combo){ swProfileSetup(n); return; }
@@ -4938,8 +4953,9 @@ function stirStart(){
   else { const g=energyGrad(false);                       // ядро шире зазоров (ползунки сдвинуты после финала) — сдуть, стадия A раскроет заново
     if(!isFinite(g.E)){ const gr=minSegGapRep(); _inflate=Math.max(1e-4, Math.min(1, gr/(1.3*sNominal()))); if(!isFinite(energyGrad(false).E)){ showError('cannot stir: strands are inside the hard core'); return false; } } }
   const kept=msWinsKeepBest(); _msSel=null; msSetShown(null);   // 2.40: Stir идёт от узла в главном виде (выбранного кликом или лучшего); выбор снят, окно — только лучшее
-  _msCarry = kept ? {E:kept.E, verts:kept.verts.map(v=>v.clone()), note:kept.note||'', key:(kept.key!==undefined? kept.key : constsKey()), thick:thickOf(kept)} : null;   // лучшая попытка идёт в новую серию как №1
-  _msEnergies = kept ? [kept.E] : []; _msBest=null; _msRound=0; _msK=1; _msPaused=false;
+  _msCarry = kept ? {E:kept.E, verts:kept.verts.map(v=>v.clone()), note:kept.note||'', key:(kept.key!==undefined? kept.key : constsKey()), thick:thickOf(kept), why:kept.why||''} : null;   // лучшая попытка идёт в новую серию как №1
+  _msEnergies = kept ? [kept.E] : []; _msBest=null; _msRound=0; _msK=1; _msPaused=false; _msBad=[];
+  if(PHYS_ENGINE==='rod'){ _msKey=kept? [(kept.key!==undefined? kept.key : constsKey())] : []; _msThick=kept? [thickOf(kept)] : []; }   // ключ и толщина слота 1 — перенесённой попытки (а не первой попытки прежней серии)
   const R0=knotRadius();
   _stir={i:0, n:STIR_STEPS, stage:'B', det:_runDet, R0, target:STIR_AMP*Math.max(R0, 2*L0), disp:0, rejected:0, rejB:0, rejInf:0, rejLoc:0, stall:0, fields:0, moved:0, gminMin:Infinity, s:sNominal(), inflMax:_inflate};
   _stirX0=verts.map(v=>v.clone());
@@ -5088,16 +5104,20 @@ function thinToFit(){   // узел не помещается при нынеш�
   setStatus(runStatus());
 }
 function physFlushQuiet(){ if(!_physChgT) return; physChgCancel(); const key=constsKey(); if(key!==_physAppliedKey){ _physAppliedKey=key; if(running || _par || _msPaused) _parMixed=true; } }
-function thinNote(thicks, bestThick){   // пометка об утоньшении: лучший утончён — сказать до скольких; иначе — сколько попыток утончено
+function thinNote(thicks, bestThick, bestJam){   // пометка об утоньшении: лучший утончён — сказать до скольких; иначе — сколько попыток утончено
   const nt=thicks.filter(t=>t<0.995).length; if(!nt) return '';
-  if(PHYS_ENGINE==='rod') return (bestThick<0.995)? ' · reduce Thick. for the full thickness' : ' · '+nt+' of '+thicks.length+(nt===1?' try fits':' tries fit')+' only as a thinner thread (not compared)';   // «thread fits at NN%» уже стоит в пометке самой попытки
+  if(PHYS_ENGINE==='rod') return (bestThick<0.995)? (bestJam? ' · reduce Thick. for the full thickness' : '') : ' · '+nt+' of '+thicks.length+(thicks.length===1?' try':' tries')+' did not reach the full thickness';   // совет уменьшить толщину — только когда ядро само сообщило, что нити не хватает длины ('jammed'); остановка набухания по другой причине — не довод против заданной толщины (другой лифт того же узла набухает до конца)   // «thread fits at NN%» уже стоит в пометке самой попытки
   if(bestThick<0.995) return ' · knot thinned to '+fmtThick(bestThick)+' to fit (reduce Thick./Repel. for full thickness)';
   return ' · '+nt+' of '+thicks.length+(nt===1?' try':' tries')+' thinned to fit (not compared)';
 }
 function msEndNotes(msg){   // общие пометки обоих концов последовательной серии (обычный и «заклинило»)
   { const th=[]; for(let i=0;i<_msEnergies.length;i++){ const e=_msEnergies[i]; if(e!==undefined && isFinite(e)) th.push(_msThick[i]>0? _msThick[i] : 1); }
-    msg+=thinNote(th, _msBest? thickOf(_msBest) : (_thickFit)); }
-  const nf=_msEnergies.reduce((n2,e)=>n2+((e!==undefined && !isFinite(e))?1:0), 0);
+    if(PHYS_ENGINE==='rod' && !_msEnergies.length) msg+=thinNote([_thickFit], _thickFit, _rodReason==='jammed');   // одиночный прогон: совет — и здесь (раньше только в серии)
+    else msg+=thinNote(th, _msBest? thickOf(_msBest) : (_thickFit), _msBest? _msBest.why==='jammed' : _rodReason==='jammed'); }
+  const nb=_msEnergies.reduce((n2,e,i)=>n2+((e!==undefined && _msBad[i])?1:0), 0);   // оборваны сбоем ядра — отдельно от «did not fit»
+  if(nb>0 && nb<_msEnergies.length) msg+=' · '+nb+' of '+_msEnergies.length+' tries failed (engine error)';
+  msg+=keyNote(_msEnergies.map((e,i)=>(e!==undefined && isFinite(e))? _msKey[i] : undefined));
+  const nf=_msEnergies.reduce((n2,e)=>n2+((e!==undefined && !isFinite(e))?1:0), 0)-nb;
   if(nf>0 && nf<_msEnergies.length) msg+=' · '+nf+' of '+_msEnergies.length+(nf===1?' try':' tries')+' did not fit ('+thinHint()+')';
   if(_parMixed) msg+=' · settings changed mid-run (finished tries not recomputed)';
   return msg;
@@ -5107,7 +5127,7 @@ function parBest(P){   // лучший среди готовых результ�
   for(let k=0;k<P.jobs.length;k++) if(P.jobs[k] && P.jobs[k].win && P.jobs[k].win===_msBestWin) order.push(k);
   for(let k=0;k<P.jobs.length;k++) if(order.indexOf(k)<0) order.push(k);
   for(const k of order){ const r=P.results[k]; if(!r || !P.jobs[k]) continue;
-    if(!r.failed && isFinite(r.E) && (!best || betterRes(r.E, thickOf(r), best.E, thickOf(best)))) best={E:r.E, verts:r.verts.map(v=>v.clone()), msg:r.note||'', round:k, det:r.det, runDet:r.runDet, liftWarn:r.liftWarn||'', key:r.key, thick:thickOf(r)}; }
+    if(!r.failed && isFinite(r.E) && !keyOff(r.key) && (!best || betterRes(r.E, thickOf(r), best.E, thickOf(best)))) best={E:r.E, verts:r.verts.map(v=>v.clone()), msg:r.note||'', round:k, det:r.det, runDet:r.runDet, liftWarn:r.liftWarn||'', key:r.key, thick:thickOf(r), why:r.why||''}; }   // rod: попытка при другой толщине — вне зачёта
   _msBest=best; return best;
 }
 function stirDeflateLive(){ if(PHYS_ENGINE==='rod'){ updateGeomUnits(); if(_stir) _stir.s=sNominal(); return; }   // rod: толщину на ходу принимает ядро (applySettingsLive)
@@ -5381,19 +5401,21 @@ function attemptFinish(bE, note){
     if((_msK>1 || _msOffset>0) && _msLift && _msLift.length){   // длина лифта может отличаться от N (поправка F: попытки при N', фаза 3 — N0)
       const jam=(_inflate<1);                                // заклинившая попытка — не в зачёт («—»)
       const Ecur=normE();   // 4.37-exp: стандартная Ê (не зависит от N — приведение E·N/N0 больше не нужно)
-      msRecordRound(Ecur, jam, msg);  // окно результата попытки
+      const bad=(PHYS_ENGINE==='rod' && _rodReason==='error');   // 4.39-exp: попытка оборвана сбоем ядра — форма «не в покое» в зачёт не идёт (окно и пометка остаются)
+      msRecordRound(Ecur, jam, msg, bad);  // окно результата попытки
       if(window.__msDebug){ let bE=0; for(let i=0;i<n;i++){ const im=(i-1+n)%n, ip=(i+1)%n; const ax=verts[i].x-verts[im].x, ay=verts[i].y-verts[im].y, az=verts[i].z-verts[im].z, bx=verts[ip].x-verts[i].x, by=verts[ip].y-verts[i].y, bz=verts[ip].z-verts[i].z; const cx2=ay*bz-az*by, cy2=az*bx-ax*bz, cz2=ax*by-ay*bx; const th=Math.atan2(Math.hypot(cx2,cy2,cz2), ax*bx+ay*by+az*bz); bE+=th*th; } console.error('  SETTLE round', _msRound, 'E', Ecur.toPrecision(5), 'bE/M', (bE/(16*Math.PI*Math.PI/n)).toFixed(3), 'steps', stepCounter, 'msg', msg.slice(0,40)); }
-      if(!jam && (!_msBest || betterRes(Ecur, _thickFit, _msBest.E, thickOf(_msBest)))) _msBest={E:Ecur, verts:verts.map(v=>v.clone()), msg, round:_msRound, thick:_thickFit};
+      if(!jam && !bad && (!_msBest || keyOff(_msBest.key) || betterRes(Ecur, _thickFit, _msBest.E, thickOf(_msBest)))) _msBest={E:Ecur, verts:verts.map(v=>v.clone()), msg, round:_msRound, thick:_thickFit, key:constsKey(), why:_rodReason};   // rod: рекорд, посчитанный при другой толщине (ползунок сдвинули между попытками), уступает любой попытке при нынешней
       // окружность — глобальный минимум тривиального узла: остальные старты не нужны
-      if(_msRound<_msK-1 && !(isCircle && !jam)){
+      if(_msRound<_msK-1 && !(isCircle && !jam && !bad)){
         _msRound++; msNextLift();
         _msContinue=true; startPhysics(); _msContinue=false;
         setStatus(runStatus());
         return;
       }
+      if(PHYS_ENGINE==='rod') msBestSync();                  // конец серии: лучшая — среди попыток, посчитанных при нынешней толщине
       if(_msBest){                                           // иначе все попытки заклинили — остаёмся как есть
         msRestoreBest();
-        msg=_msBest.msg+(isCircle && !jam && _msRound<_msK-1 ? ' · remaining '+(_msK-1-_msRound)+(_msK-1-_msRound===1?' try':' tries')+' skipped' : '');
+        msg=_msBest.msg+(isCircle && !jam && !bad && _msRound<_msK-1 ? ' · remaining '+(_msK-1-_msRound)+(_msK-1-_msRound===1?' try':' tries')+' skipped' : '');
         recenter(); }
     }
     { const dEnd=_detRobust(3); _dbgDetEnd=dEnd;
@@ -5417,6 +5439,8 @@ function rodMake(){   // новое ядро из текущих вершин: �
   let sm=0; for(let i=0;i<n;i++){ const v=verts[i]; x[3*i]=v.x; x[3*i+1]=v.y; x[3*i+2]=v.z; sm+=v.x+v.y+v.z; }
   if(!_px || _px.length!==n) allocBuffers();
   _rodMul=null; _rodInfo=null;
+  if(isFinite(sm)){ let per=0; for(let i=0;i<n;i++){ const a=3*i, b=3*((i+1)%n), dx=x[b]-x[a], dy=x[b+1]-x[a+1], dz=x[b+2]-x[a+2]; per+=Math.sqrt(dx*dx+dy*dy+dz*dz); }
+    if(per>0 && isFinite(per)){ L0=per/n; updateGeomUnits(); } }   // ребро — периметр/N ЭТИХ вершин (после стартового возмущения), и цель толщины берётся уже от него: иначе цель после создания ядра сдвигалась на ~1e-4, и нить, которой набухать не нужно, начинала попытку ложным «swelling 99%» (три ревью)
   try{ if(!isFinite(sm)) throw new Error('non-finite input'); _rod=makeRod({x, sTarget:sNominal()}); _rodFor=verts; _rodErr=''; }   // нечисловой вход ядру не отдаём (прототип на нём не возвращается)
   catch(e){ _rod=null; _rodFor=null; _rodErr=String(e && e.message || e).slice(0,80)||'exception'; _inflate=1; _stepInflDone=0; _ePrev=normE(); _energyDirty=true; return false; }   // ядро не создалось: попытку закончит rodStep с пометкой об ошибке
   _rodInfo=_rod.info||null;
@@ -5440,19 +5464,22 @@ function rodPerturb(){   // свежий лифт повторяет симме�
 function rodStart(fresh){   // старт попытки (из startPhysics): состояние старой физики — в нейтральное, возмущение свежего лифта, ядро
   profilesClear(); _annUsed=false; _annHard=false; _stirPins=null; _pinsFresh=false; _pinPos=null; _pinMob=null; _phase2=false; _phase3='';
   _thickGrow=0; _thickDone=true; _frzMean=NaN; _frzMax=NaN; _trueE=NaN; _teleMin3=-1; settleCount=0; _rodEndNote=''; _rodReason=''; _dbgQuietBy=''; _dbgEnStable=false; _dbgDE=0;
-  _rodAmp=fresh? rodPerturb() : 0;
+  _rodAmp=fresh? rodPerturb() : 0; _rodStarts++;
   recenter();
   rodMake();
 }
 function rodStep(){   // один шаг ядра и зеркала для статуса, телеметрии, окон и воркера; конец попытки — когда ядро объявило покой
-  if((!_rod || _rodFor!==verts || _rod.N!==N) && !rodMake()){ stepCounter++; rodFinish({}, 'error', _rodErr); return; }   // вершины подменили за спиной ядра (пресет или правка 2D на ходу) — ядро заново; не создалось — конец попытки с пометкой
+  if(!_rod || _rodFor!==verts || _rod.N!==N){
+    const fr=(_liftFreshOf===verts); _liftFreshOf=null;   // метка свежего лифта потребляется и здесь (ревью): иначе подменённый на ходу лифт шёл без снятия симметрий, а метка доживала до следующего запуска из покоя (Stir) и встряхивала готовую форму
+    if(fr){ _rodAmp=rodPerturb(); recenter(); }
+    if(!rodMake()){ stepCounter++; rodFail(_rodErr, null); return; } }   // вершины подменили за спиной ядра (пресет или правка 2D на ходу) — ядро заново; не создалось — конец попытки с пометкой
   stepCounter++;
   const n=N;
   for(let i=0;i<n;i++){ const v=verts[i]; _px[i]=v.x; _py[i]=v.y; _pz[i]=v.z; }
   let info=null, bad='';
   try{ info=_rod.step(); }catch(e){ bad=String(e && e.message || e).slice(0,80)||'exception'; }
   if(!bad){ const X=_rod.x; let sm=0; for(let i=0;i<3*n;i++) sm+=X[i]; if(!isFinite(sm)) bad='non-finite coordinates'; }
-  if(bad){ rodFinish(info||{}, 'error', bad); return; }   // сбой ядра: вершины остаются от последнего верного шага, попытка кончается честной пометкой (а не исключением в каждом кадре)
+  if(bad){ rodFail(bad, info); return; }   // сбой ядра: вершины остаются от последнего верного шага, попытка кончается честной пометкой (а не исключением в каждом кадре)
   _rodInfo=info;
   rodPull();
   _dbgMoved=_dbgAttempt=(info.moved>0? info.moved : 0); _capScale=1; settleCount=0;
@@ -5472,12 +5499,19 @@ function rodFinish(info, forced, detail){   // конец попытки: при
   let note='';
   if(_inflate<1){   // нить не набухла до заданной толщины (ей не хватает длины): попытка засчитывается с той толщиной, что поместилась
     _thickFit*=Math.max(1e-4, _inflate); _inflate=1; updateGeomUnits();
-    if(_thickFit<0.995) note+=' · thread fits at '+fmtThick(_thickFit)+' of the set thickness'; }   // недобор меньше половины процента — полная толщина, пометка не нужна
-  if(why==='stalled') note+=' · stopped: no further progress';
+    if(_thickFit<0.995) note+=(why==='jammed')? ' · thread fits at '+fmtThick(_thickFit)+' of the set thickness'   // «нить помещается только такой» — лишь когда это сообщило само ядро (причина 'jammed')
+      : ' · swelling stopped at '+fmtThick(_thickFit)+(why==='stalled'? ' (no further progress)' : ''); }             // 'stalled', предел шагов, сбой: набухание остановилось — это не предел толщины узла (причина остановки — в следующей пометке)   // недобор меньше половины процента — полная толщина, пометка не нужна
+  if(why==='stalled'){ if(note.indexOf('no further progress')<0) note+=' · stopped: no further progress'; }
   else if(why==='step limit') note+=' · stopped at the step limit ('+stepCounter+' steps): not at rest';
   else if(why==='error'){ note+=' · ⚠ stopped: physics engine error ('+detail+'), not at rest'; _rod=null; _rodFor=null; }   // ядро в неизвестном состоянии — следующий запуск создаст новое
   _rodEndNote=note; _energyDirty=false; _ePrev=normE();
   attemptFinish(_ePrev*4*Math.PI*Math.PI/N, note);
+}
+function rodFail(detail, info){   // сбой ядра (исключение в step(), нечисловые координаты, ядро не создалось)
+  if(_sw || _stir){   // во время волны Stir: S снимается целиком, как отмена кнопкой (множители, кнопки, _stir) — иначе оставались «P done (round N after S)» под скрытой кнопкой Stir, а первый клик Physics только отменял S (ревью)
+    stirCancel(); _rod=null; _rodFor=null; _rodReason='error'; _dbgQuietBy='error'; _rodEndNote=' · ⚠ stopped: physics engine error ('+detail+'), not at rest'; _energyDirty=false;
+    stopPhysics(''); setStatus('⚠ S stopped: physics engine error ('+detail+') · Physics runs P from this shape'); stirButtons(true); return; }
+  rodFinish(info||{}, 'error', detail);
 }
 function thinHint(){ return PHYS_ENGINE==='rod'? 'reduce Thick.' : 'reduce Thick./Repel.'; }
 function fmtMotion(x){ return !(x>=0)? '—' : (x>=0.0005? x.toFixed(3) : '<0.001'); }   // смещение за шаг в долях ребра
@@ -5915,10 +5949,10 @@ function tubeGeometryFor(vs, lowRes, radius){   // трубка с картой 
   }
   return geo;
 }
-function swellShown(infl){ return (PHYS_ENGINE==='rod' && infl<1)? Math.max(0.12, infl) : 1; }   // 4.39-exp: пока нить набухает, она и рисуется тоньше — диаметр D·sEff/s (не тоньше 12 % заданного, иначе её не видно)
+function swellShown(infl, fit){ if(PHYS_ENGINE!=='rod') return 1; const f=(fit>0 && fit<1)? fit : 1, s=(infl<1)? infl : 1; return (f*s<1)? Math.max(0.12/f, s) : 1; }   // множитель к радиусу (доля посадки fit уже в нём): нарисованная нить — max(12 %, fit·набухание) заданной толщины; порог — только для отрисовки, учёт _thickFit не трогает (ревью: посадка ниже 12 % рисовалась волоском)   // 4.39-exp: пока нить набухает, она и рисуется тоньше — диаметр D·sEff/s (не тоньше 12 % заданного, иначе её не видно)
 function rebuildTube(full){
   if(!verts.length) return;
-  const geo=tubeGeometryFor(verts, (!full && (running || _par || _stir))? 'mid' : false, tubeRadius*swellShown((_par && _par.preview)? _par.preview.inflate : (_par? 1 : _inflate)));   // во время счёта — облегчённая трубка (≈3× дешевле), в покое — полная
+  const geo=tubeGeometryFor(verts, (!full && (running || _par || _stir))? 'mid' : false, tubeRadius*swellShown((_par && _par.preview)? _par.preview.inflate : ((_par || !_rod || _rodFor!==verts)? 1 : _inflate), _thickFit));   // набухание учитывается, только когда ядро принадлежит показанным вершинам (после паузы посреди набухания новый узел рисовался тоньше заданного — три ревью)   // во время счёта — облегчённая трубка (≈3× дешевле), в покое — полная
   if(tubeMesh){ tubeMesh.geometry.dispose(); tubeMesh.geometry=geo; }
   else{
     tubeMesh=new THREE.Mesh(geo,tubeMat);
@@ -5938,7 +5972,7 @@ let _msWins=[], _msCarry=null, _msOffset=0;   // _msCarry — лучшая по�
 let _msSel=null, _msShown=null, _msBestWin=null;   // 3.7: _msBestWin — окно с зелёной рамкой («Min»); рекорд «липкий»   // 2.40: _msSel — окно, выбранное кликом (главный вид показывает его попытку); _msShown — окно, чей узел сейчас в главном виде (класс shown: ровно одно или ни одного)
 function msSetShown(w){ _msShown=(w && _msWins.indexOf(w)>=0)? w : null; for(const o of _msWins){ try{ if(o.el && o.el.classList) o.el.classList.toggle('shown', o===_msShown); }catch(e){} } }
 function msWinCaption(w, isBest){   // подпись окна: «E 0.259 [Min] [· 59% thick]» (Min — у лучшего, число жирным) или текст пометки (running / skipped / stopped / failed / does not fit)
-  if(isFinite(w.E)) return 'E '+(isBest? '<b>'+fmtE(w.E)+'</b> Min' : fmtE(w.E))+(w.thick<0.995? ' · '+fmtThick(w.thick)+' thick' : '');
+  if(isFinite(w.E)) return 'E '+(isBest? '<b>'+fmtE(w.E)+'</b> Min' : fmtE(w.E))+(w.thick<0.995? ' · '+fmtThick(w.thick)+' thick' : '')+(keyOff(w.key)? ' · Thick '+w.key : '');   // rod: попытка посчитана при другой толщине
   return ((w.note||'').replace(/^ · /,'') || '—'); }
 function msWinCapSync(w, isBest){   // единственное место, где меняются класс best и подпись — они не расходятся (msResultAdd/msWinUpdate/msWinCap/msMarkBest идут сюда)
   if(!w) return; if(isBest===undefined) isBest=!!(w.el && w.el.classList && w.el.classList.contains('best'));
@@ -5966,7 +6000,7 @@ function msResultAdd(k, E, vs, note, thick){
     const key=new THREE.DirectionalLight('#ffffff',1.0); key.position.set(6,12,7); sc.add(key);
     const fill=new THREE.DirectionalLight('#bcd4ff',0.5); fill.position.set(-8,4,-3); sc.add(fill);
     const rim=new THREE.DirectionalLight('#9fe8df',0.4); rim.position.set(-4,-6,-8); sc.add(rim);
-    const mesh=new THREE.Mesh(tubeGeometryFor(w.verts, false, 0.5*thickCoef*unitLen()*w.thick), tubeMat); sc.add(mesh);   // трубка окна — толщины этой попытки
+    const mesh=new THREE.Mesh(tubeGeometryFor(w.verts, false, 0.5*thickCoef*unitLen()*w.thick*swellShown(1, w.thick)), tubeMat); sc.add(mesh);   // трубка окна — толщины этой попытки
     const cam=new THREE.PerspectiveCamera(45,1,0.1,200);
     let R=0; for(const v of w.verts) R=Math.max(R, v.length()); R=Math.max(R,2);
     const dist=R/Math.tan(cam.fov*Math.PI/360)*1.2+R*0.6;
@@ -6010,16 +6044,17 @@ function msWinFit(w, force){   // КАДРИРОВАНИЕ ОКНА ПОПЫТК
 function msWinCap(w, text){   // пометка окна без результата («running» / «skipped» / «stopped» / «failed»); у окна с энергией подпись остаётся энергией
   if(!w) return; w.note=' · '+text; msWinCapSync(w);
 }
-function msMarkBest(){   // рекордная попытка — яркая рамка и «Min» в подписи; у прежнего лучшего рамка и суффикс снимаются
+function msMarkBest(anyKey){   // рекордная попытка — яркая рамка и «Min» в подписи; у прежнего лучшего рамка и суффикс снимаются
   // 3.7: рекорд «липкий» — помеченное окно остаётся рекордным, пока другое не лучше в показанных цифрах энергии (или толще); порядок окон и порядок завершения попыток не важны
-  let best=(_msBestWin && _msWins.indexOf(_msBestWin)>=0 && isFinite(_msBestWin.E))? _msBestWin : null;
-  for(const w of _msWins){ if(w===best || !isFinite(w.E)) continue; if(!best || betterRes(w.E, thickOf(w), best.E, thickOf(best))) best=w; }
+  const ok=w=>isFinite(w.E) && (anyKey || !keyOff(w.key));   // 4.39-exp (rod): окно попытки при другой толщине — вне зачёта (anyKey — только выбор окна, остающегося после Stir)
+  let best=(_msBestWin && _msWins.indexOf(_msBestWin)>=0 && ok(_msBestWin))? _msBestWin : null;
+  for(const w of _msWins){ if(w===best || !ok(w)) continue; if(!best || betterRes(w.E, thickOf(w), best.E, thickOf(best))) best=w; }
   _msBestWin=best;
   for(const w of _msWins) msWinCapSync(w, w===best);
   return best;
 }
 function msWinsKeepBest(){   // Stir: лучшее окно плавно уезжает в левый верхний угол (становится №1), остальные исчезают
-  const best=msMarkBest();
+  const best=msMarkBest() || (PHYS_ENGINE==='rod'? msMarkBest(true) : null);   // rod: все окна — при другой толщине (Thick сдвинули в покое): лучшее из них остаётся окном №1, но вне зачёта
   if(!best){ msWinsClear(); return null; }
   let r0=null; try{ if(_msMax) msCollapse(_msMax); r0=best.el? best.el.getBoundingClientRect() : null; }catch(e){}
   for(const w of _msWins){ if(w===best) continue; try{ if(w.controls) w.controls.dispose(); }catch(e){} try{ if(w.mesh) w.mesh.geometry.dispose(); }catch(e){} try{ if(w.el && w.el.parentNode) w.el.parentNode.removeChild(w.el); }catch(e){} }
@@ -6030,6 +6065,7 @@ function msWinsKeepBest(){   // Stir: лучшее окно плавно уез�
         if(Math.abs(dx)+Math.abs(dy)>1){ const el=best.el; el.style.transition='none'; el.style.transform='translate('+dx+'px,'+dy+'px)'; void el.offsetWidth;
           el.style.transition='transform .5s ease'; el.style.transform='translate(0,0)'; setTimeout(()=>{ el.style.transition=''; el.style.transform=''; }, 600); } } }
   }catch(e){}
+  if(PHYS_ENGINE==='rod') msMarkBest();   // подпись и рамка — по нынешней толщине (окно вне зачёта теряет «Min», получает «Thick N»)
   return best;
 }
 function msWinRemove(w){   // убрать одно окно (например, «running»-окна несостоявшейся параллельной серии)
@@ -6045,7 +6081,7 @@ function msWinRemove(w){   // убрать одно окно (например, 
 }
 function msWinUpdate(w, vs, E, note, thick){   // живое окно попытки (параллельный режим): новая форма и подпись (класс best — прежний; msMarkBest вызывают следом)
   if(!w) return; w.verts=vs.map(v=>v.clone()); w.E=E; w.note=note; if(thick>0) w.thick=thick;
-  try{ if(w.mesh){ w.mesh.geometry.dispose(); w.mesh.geometry=tubeGeometryFor(w.verts, false, 0.5*thickCoef*unitLen()*w.thick); } msWinFit(w, true); }catch(e){}
+  try{ if(w.mesh){ w.mesh.geometry.dispose(); w.mesh.geometry=tubeGeometryFor(w.verts, false, 0.5*thickCoef*unitLen()*w.thick*swellShown(1, w.thick)); } msWinFit(w, true); }catch(e){}
   msWinCapSync(w);
 }
 function msSelect(w){   // ВЫБОР ОКНА (2.40, клик): главный вид показывает эту попытку — идущую (параллельно) — следит за её воркером до конца, законченную — её форму статично
@@ -6339,7 +6375,7 @@ function exportTelemetry(){
   });
 }
 
-const STEP_BUDGET_MS=12;   // бюджет физики на кадр: сколько шагов успеет (1–8)
+const STEP_BUDGET_MS=(PHYS_ENGINE==='rod'? 8 : 12);   // 4.39-exp (rod, решение ведущего): 8 мс — шаги и перестройка трубки укладываются в кадр 16.7 мс (при 12 мс скрипт кадра занимал 23–24 мс, то есть 30 кадров/с)   // бюджет физики на кадр: сколько шагов успеет (1–8)
 function animate(){
   requestAnimationFrame(animate);
   if(_stir && verts.length && !_hern && !_sw && !_bub){             // разрыхление (Stir): несколько шагов в кадр; 4.21-exp: грыжу (S) ведёт блок running ниже — её шаг и есть relaxStep
@@ -6353,7 +6389,8 @@ function animate(){
   if(_par){ parRender(); setStatus(runStatus()); }
   if(running && !_par && verts.length){
     const t0=performance.now();
-    for(let k=0; running && (k<8 || PHYS_ENGINE==='rod') && (k===0 || performance.now()-t0<STEP_BUDGET_MS); k++)   // 4.39-exp (rod): столько шагов, сколько помещается в бюджет кадра (шаг ядра короткий), без потолка 8
+    const st0=_rodStarts;   // rod: шаг закончил попытку и запустил следующую (startPhysics — десятки мс) — её первый шаг уже в следующем кадре
+    for(let k=0; running && (k<8 || PHYS_ENGINE==='rod') && (k===0 || performance.now()-t0<STEP_BUDGET_MS) && _rodStarts===st0; k++)   // 4.39-exp (rod): столько шагов, сколько помещается в бюджет кадра (шаг ядра короткий), без потолка 8
       relaxStep();                                   // телеметрию пишет сам relaxStep
     rebuildTube();
     // узел в ходе релаксации меняет размер — держим его целиком в кадре
@@ -6446,6 +6483,7 @@ function _workerSource(){
         raw=m.diagram.raw.map(p=>({x:p.x,y:p.y})); closedCurve=false; drawing=false; finishCurve(true);
         for(const w of m.diagram.crossings){ let bi=-1, bd=1e9; crossings.forEach((c,i)=>{ const dd=Math.hypot(c.x-w.x,c.y-w.y); if(dd<bd){ bd=dd; bi=i; } }); if(bi>=0 && bd<25) crossings[bi].over=w.over; }
         updateKnotType(); buildKnot3D();
+        thickCoef=m.thick; updateGeomUnits();   // 4.39-exp (ревью в браузере): finishCurve(true) зовёт autoThick() и подменял толщину из сообщения автоматической — пряди раздвигались не под ту нить, что нарисована (в rod Thick — единственная настройка)
       } else {
         _setVertsFrom(_vertsFromFlat(m.lift)); recenter(); _liftFromDiagram=false; _fromLift=true;   // без сплайна: лифт уже с равными рёбрами, а сплайн не сертифицирован
         knotDet=m.knotDet; isUnknot=!!m.isUnknot;   // тип диаграммы — для проверки лифта и логики окружности
@@ -6491,7 +6529,7 @@ function parStart(kind){
     ? {diagram:{raw:raw.map(p=>({x:p.x,y:p.y})), crossings:crossings.map(c=>({x:c.x,y:c.y,over:c.over}))}}
     : {lift:(()=>{ const f=new Float32Array(N*3); for(let i=0;i<N;i++){ f[3*i]=verts[i].x; f[3*i+1]=verts[i].y; f[3*i+2]=verts[i].z; } return f; })()};
   if(!carry) msWinsClear();
-  _msOffset=carry?1:0; _msEnergies=(carry? [carry.E] : []).concat(new Array(K).fill(undefined)); _msThick=carry? [thickOf(carry)] : []; _msBest=carry? {E:carry.E, verts:carry.verts, msg:carry.note, round:-1, thick:thickOf(carry)} : null;
+  _msOffset=carry?1:0; _msEnergies=(carry? [carry.E] : []).concat(new Array(K).fill(undefined)); _msThick=carry? [thickOf(carry)] : []; _msKey=carry? [(carry.key!==undefined? carry.key : constsKey())] : []; _msBad=[]; _msBest=carry? {E:carry.E, verts:carry.verts, msg:carry.note, round:-1, thick:thickOf(carry), key:carry.key, why:carry.why||''} : null;
   _msRound=0; _msK=K; _msLift=verts.map(v=>v.clone()); _msSteps=[]; _parWasm=[];
   const pins0=(_pinsFresh && _stirPins)? _stirPins : null;   // свежие пины ремапа — про запас для последовательного отката (parFallback): попытка 1 там идёт от того же лифта
   _fromLift=false; _liftFromDiagram=(kind==='diagram'); _saddleN=0; _dbgSaddle=null; profilesClear(); _progRound=0; _stirPins=null; _pinsFresh=false; _pinPos=null; _pinMob=null;   // пины главного потока не нужны: воркеры строят свои
@@ -6505,7 +6543,7 @@ function parStart(kind){
   for(let k=0;k<K;k++){ _par.jobs.push({slot:k+_msOffset, win:_par.wins[k]}); _par.queue.push(k); }   // задания воркеров
   _physAppliedKey=constsKey(); _par.anyAlive=false;
   if(carry){ const cw=_msWins.find(w=>w.k===1 && _par.wins.indexOf(w)<0);   // перенесённая после Stir попытка №1 — законченное задание со своим поколением
-    if(cw){ const c=_par.jobs.length; _par.jobs.push({slot:0, win:cw}); _par.results[c]={E:carry.E, verts:carry.verts, key:(carry.key!==undefined? carry.key : constsKey()), note:carry.note||'', thick:thickOf(carry)}; _par.total++; _par.done++; } }
+    if(cw){ const c=_par.jobs.length; _par.jobs.push({slot:0, win:cw}); _par.results[c]={E:carry.E, verts:carry.verts, key:(carry.key!==undefined? carry.key : constsKey()), note:carry.note||'', thick:thickOf(carry), why:carry.why||''}; _par.total++; _par.done++; } }
   msMarkBest();
   running=false;
   const play=document.getElementById('play'); if(play){ play.textContent='Stop'; play.classList.add('running'); stirButtons(false); play.classList.remove('stir'); play.disabled=false; } _playStir=false;
@@ -6571,15 +6609,16 @@ function parMessage(k, m){
   const vs=_vertsFromFlat(m.verts), jam=m.jammed;
   const note=(m.circle ? ' · circle' : (jam ? ' · does not fit' : ''))+(m.phase2? ' · 2 phases' : (m.pinsLeft? ' · pinned, no phase 2' : ''))+(m.phase3==='cert'? " · N' vertices, E normalised" : '')+(typeof m.rnote==='string'? m.rnote : '');   // 2.29: «jammed» читалось как ошибка программы; это тесная посадка; фаза 3 без сертификата — E приведена к N0   // 4.39-exp: rnote — пометка ядра ROD (нить поместилась тоньше / остановка без покоя)
   const thick=(m.thick>0? m.thick : 1);   // 2.34: доля толщины, при которой попытка поместилась
-  const E=jam? Infinity : m.E;
+  const bad=(m.reason==='error');   // 4.39-exp: попытка воркера оборвана сбоем ядра — не результат
+  const E=(jam || bad)? Infinity : m.E;
   const job=_par.jobs[k] || {slot:k+_msOffset, win:_par.wins[k]};
   const rkey=(m.key!==undefined? m.key : constsKey());   // ключ ползунков, при которых попытка досчитана (2.40: результат с любым ключом принимается как есть — пересчёта нет)
-  _par.results[k]={E, verts:vs, circle:m.circle, jammed:jam, det:m.det, runDet:m.runDet, liftWarn:m.liftWarn||'', steps:m.steps, bE:m.bE, note, key:rkey, thick};
-  _msEnergies[job.slot]=E; _msThick[job.slot]=thick; _par.done++; if(isFinite(E)) _msSteps.push(m.steps);
-  msWinUpdate(job.win, vs, E, note, thick); if(job.win) job.win.key=rkey; msMarkBest();
+  _par.results[k]={E, verts:vs, circle:m.circle, jammed:jam, det:m.det, runDet:m.runDet, liftWarn:m.liftWarn||'', steps:m.steps, bE:m.bE, note, key:rkey, thick, bad, why:m.reason||''};
+  _msEnergies[job.slot]=E; _msThick[job.slot]=thick; _msKey[job.slot]=rkey; if(bad) _msBad[job.slot]=true; _par.done++; if(isFinite(E)) _msSteps.push(m.steps);
+  msWinUpdate(job.win, vs, E, bad? ' · failed (engine error)' : note, thick); if(job.win){ job.win.key=rkey; job.win.why=m.reason||''; } msMarkBest();
   if(_msSel && _msSel===job.win) msShowWin(job.win);   // за этой попыткой следили по клику: её итог — в главном виде (статично)
-  if(!jam && (!_msBest || betterRes(E, thick, _msBest.E, thickOf(_msBest)))) _msBest={E, verts:vs.map(v=>v.clone()), msg:note, round:k, det:m.det, runDet:m.runDet, liftWarn:m.liftWarn||'', key:rkey, thick};
-  if(m.circle){                                            // окружность — глобальный минимум тривиального узла: остальные попытки не нужны
+  if(!jam && !bad && !keyOff(rkey) && (!_msBest || keyOff(_msBest.key) || betterRes(E, thick, _msBest.E, thickOf(_msBest)))) _msBest={E, verts:vs.map(v=>v.clone()), msg:note, round:k, det:m.det, runDet:m.runDet, liftWarn:m.liftWarn||'', key:rkey, thick, why:m.reason||''};   // rod: в зачёт — только попытки при нынешней толщине
+  if(m.circle && !bad){                                            // окружность — глобальный минимум тривиального узла: остальные попытки не нужны
     for(const [kk,aa] of _par.active){ try{ aa.w.terminate(); }catch(e){} } _par.skipped=_par.total-_par.done; _par.active.clear(); _par.queue=[];
     parFinish(true); return; }
   if(_par.done>=_par.total) parFinish(false); else { parLaunch(); _par.preview=null; parPickPreview(); }
@@ -6606,7 +6645,7 @@ function parRender(){
   if(_parFrame%(_par.active.size<=4? 2 : 3)===0){       // живые окна — через 1–2 кадра, облегчённая трубка
     for(const [k,aa] of _par.active){ const w=(_par.jobs && _par.jobs[k] && _par.jobs[k].win) || _par.wins[k]; if(!w || !w.mesh || !aa.verts || w.hidden) continue;   // скрытые (под раскрытым окном) не перестраиваем
       const f=parInterp(aa, now); if(!f) continue; const vs=_vertsFromFlat(f);
-      try{ w.mesh.geometry.dispose(); w.mesh.geometry=tubeGeometryFor(vs, true, 0.5*thickCoef*unitLen()*(aa.thick>0? aa.thick : 1)*swellShown(aa.inflate)); w.verts=vs; msWinFit(w, false); }catch(e){} } }
+      try{ w.mesh.geometry.dispose(); w.mesh.geometry=tubeGeometryFor(vs, true, 0.5*thickCoef*unitLen()*(aa.thick>0? aa.thick : 1)*swellShown(aa.inflate, aa.thick)); w.verts=vs; msWinFit(w, false); }catch(e){} } }
   _par.dirty=false;
 }
 function parFinish(circleStop){
@@ -6615,6 +6654,7 @@ function parFinish(circleStop){
     if(_physChgT) physSettingsChanged();
     if(!_par) return;
     if(_par.queue.length || _par.active.size) return;
+    if(PHYS_ENGINE==='rod') parBest(_par);   // лучшая — среди попыток, посчитанных при нынешней толщине (ползунок могли сдвинуть между концами попыток)
   } else {           // найдена окружность: лучший — среди готовых результатов
     if(_physChgT){ physChgCancel(); const key=constsKey(); if(key!==_physAppliedKey){ _physAppliedKey=key; _parMixed=true; } }
     parBest(_par);
@@ -6633,12 +6673,17 @@ function parFinish(circleStop){
     { const nf=P.results.reduce((n,r)=>n+((r && r.jammed)?1:0), 0), nw=P.results.reduce((n,r)=>n+((r && r.failed)?1:0), 0);   // не поместились — совет; отказы воркеров — отдельно
       if(nf>0) msg+=' · '+nf+' of '+(P.K+_msOffset)+(nf===1?' try':' tries')+' did not fit ('+thinHint()+')';
       if(nw>0) msg+=' · '+nw+(nw===1?' try':' tries')+' failed (worker error)';
-      msg+=thinNote(P.results.filter(r=>r && !r.failed && isFinite(r.E)).map(r=>thickOf(r)), thickOf(_msBest)); }
+      { const nb=P.results.reduce((n,r)=>n+((r && r.bad)?1:0), 0); if(nb>0) msg+=' · '+nb+(nb===1?' try':' tries')+' failed (engine error)'; }
+      msg+=thinNote(P.results.filter(r=>r && !r.failed && isFinite(r.E)).map(r=>thickOf(r)), thickOf(_msBest), _msBest.why==='jammed');
+      msg+=keyNote(P.results.map(r=>(r && !r.failed && isFinite(r.E))? r.key : undefined)); }
     if(_parMixed) msg+=' · settings changed mid-run (finished tries not recomputed)';
   } else {
     const nw=P.results.reduce((n,r)=>n+((r && r.failed)?1:0), 0);
     _setVertsFrom(_msLift); if(P.kind==='diagram') _liftFreshOf=verts;   // rod: это снова нетронутый лифт диаграммы
+    const nb=P.results.reduce((n,r)=>n+((r && r.bad)?1:0), 0), no=P.results.reduce((n,r)=>n+((r && !r.failed && isFinite(r.E) && keyOff(r.key))?1:0), 0);
     msg = nw>0 ? ' · ⚠ '+nw+(nw===1?' try':' tries')+' failed (worker error) — press ▶ Physics to recompute'
+        : nb>0 ? ' · ⚠ '+nb+(nb===1?' try':' tries')+' failed (engine error) — press ▶ Physics to recompute'
+        : no>0 ? ' · ⚠ all tries were computed at another Thick. — press ▶ Physics to recompute'
                : ' · ⚠ all tries jammed (does not fit) — '+thinHint(); }
   for(let k=0;k<P.jobs.length;k++) if(!P.results[k]) msWinCap(P.jobs[k].win, 'skipped');   // попытка не доведена (найдена окружность) — так и подписать, не «running»
   running=false; rebuildTube(); fitCamera(true);   // главный вид — лучшая попытка
@@ -6681,7 +6726,7 @@ function startPhysics(){
   if(!_msContinue && wasLift && _liftFromDiagram && closedCurve && smooth.length>=4) liftFromDiagram(Math.random);   // первая попытка — тоже со случайными высотами
   if(!_msContinue){ const carry=(wasLift && _msCarry)? _msCarry : null; _msCarry=null;
     _msRound=0; _msSteps=[]; _msLift=verts.map(v=>v.clone()); _msK=(P_PLAIN || rodOne)? 1 : _fromLift? (carry? Math.max(1, MULTI_START-1) : MULTI_START) : 1; _fromLift=false;
-    _msOffset=carry?1:0; _msEnergies=carry? [carry.E] : []; _msThick=carry? [thickOf(carry)] : []; _msKey=carry? [(carry.key!==undefined? carry.key : constsKey())] : []; _msBest=carry? {E:carry.E, verts:carry.verts, msg:carry.note, round:-1, thick:thickOf(carry)} : null; }
+    _msOffset=carry?1:0; _msEnergies=carry? [carry.E] : []; _msThick=carry? [thickOf(carry)] : []; _msKey=carry? [(carry.key!==undefined? carry.key : constsKey())] : []; _msBad=[]; _msBest=carry? {E:carry.E, verts:carry.verts, msg:carry.note, round:-1, thick:thickOf(carry), key:carry.key, why:carry.why||''} : null; }
   if(!_msContinue){ _stirWarn=''; _stirNote=''; _msStretchMild=false; _parMixed=false; _physAppliedKey=constsKey(); _fbNote=''; if(_liftFromDiagram){ _stirS0=null; _stirHoles=[]; _stirN0=0; } }   // серия из диаграммы — выворачивания больше не нужны
   _annUsed=false;
   if(PHYS_ENGINE!=='rod' && !P_PLAIN && !(_msResume && _msPaused) && (wasLift || _msContinue)) profilesStart(); else profilesClear();   // rod: отжига нет   // 4.29-exp: P_PLAIN — P без отжига и волн   // случайные профили (отжиг) — для попыток, не для возобновления
@@ -6899,12 +6944,19 @@ function applySettingsLive(){
 // досчитывались от своей формы (parRedoStale/seqMarkStale, подписи «updating»/«recomputing») — снято.
 function parRedoStale(){ return 0; }   // нет досчёта (оставлено для стендов): число перезапущенных попыток — всегда 0
 function seqMarkStale(){ return 0; }   // нет досчёта (оставлено для стендов)
-function msRecordRound(E, jam, note){   // результат раунда — новое окно; запоминаются ключ ползунков и толщина, при которых попытка посчитана
+function msBestSync(){   // 4.39-exp (rod), конец последовательной серии: лучшая попытка — среди посчитанных при НЫНЕШНЕЙ толщине (то же правило, что у рамки окна и у «Min» в статусе)
+  const bw=msMarkBest();
+  if(!bw){ if(_msBest && keyOff(_msBest.key)) _msBest=null; return; }   // при нынешней толщине результатов нет — главный вид остаётся на последней попытке
+  if(!_msBest || keyOff(_msBest.key) || betterRes(bw.E, thickOf(bw), _msBest.E, thickOf(_msBest)))
+    _msBest={E:bw.E, verts:bw.verts.map(v=>v.clone()), msg:bw.note||'', round:bw.k-1-_msOffset, thick:thickOf(bw), key:bw.key, why:bw.why||''};
+}
+function msRecordRound(E, jam, note, bad){   // результат раунда — новое окно; запоминаются ключ ползунков и толщина, при которых попытка посчитана
   const key=constsKey();   // главный поток применяет ползунки сразу (applySettingsLive) — раунд посчитан при нынешних значениях
   const slot=_msEnergies.length; let w;
   if(jam){ _msEnergies.push(Infinity); w=msResultAdd(_msRound+1+_msOffset, Infinity, verts, ' · does not fit', _thickFit); }
+  else if(bad){ _msEnergies.push(Infinity); _msBad[slot]=true; w=msResultAdd(_msRound+1+_msOffset, Infinity, verts, ' · failed (engine error)', _thickFit); }   // rod: сбой ядра — окно с пометкой, в списке «—»
   else { _msEnergies.push(E); _msSteps.push(stepCounter); w=msResultAdd(_msRound+1+_msOffset, E, verts, note, _thickFit); }
-  _msKey[slot]=key; _msThick[slot]=_thickFit; if(w) w.key=key;
+  _msKey[slot]=key; _msThick[slot]=_thickFit; if(w){ w.key=key; w.why=_rodReason; }
   msMarkBest();
 }
 function physSettingsChanged(){   // отложенная (350 мс) часть смены ползунков: ключ, пометка, рассылка воркерам; счёт НЕ запускается

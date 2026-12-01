@@ -2,8 +2,11 @@
 // НАСТОЯЩИЙ исходник воркера, исполняемый в контекстах vm вместо Web Worker (все в одном потоке Node, по очереди):
 //   cd test && KNOT_PAGE=index.rod.html node harness.js rodlab/par_exec.js
 // Проверяет протокол run/alive/progress/done в обе стороны, статус параллельной серии, выбор лучшей попытки, итог.
+// Две серии подряд: (A) толщина PX_THICK (5 — у трилистника она же автоматическая) и (B) толщина PX_THICK2 (8), НЕ равная автоматической:
+// внутри каждого воркера читаются thickCoef и sNominal()/unitLen() — воркер обязан считать с толщиной из сообщения, а не с той,
+// что ставит autoThick() при построении диаграммы (ошибка, найденная в браузере: пряди раздвигались не под нарисованную нить).
 // Не проверяет: настоящие потоки, importScripts с CDN, blob-URL, отрисовку окон (animate/parRender на стенде не идут).
-// Переменные: PX_KNOT=trefoil|figure8|rN (по умолчанию trefoil) · PX_MS=<попыток, 3> · PX_THICK · PX_SEED · PX_POST=<мс между progress, 20>
+// Переменные: PX_KNOT=trefoil|figure8|rN (по умолчанию trefoil) · PX_MS=<попыток, 3> · PX_THICK · PX_THICK2 (0 — без серии B) · PX_SEED · PX_POST=<мс между progress, 20>
 (async ()=>{
   const H=global.__H; window.__noAutoSave=true; const env=process.env;
   const out={tag:window.__buildTag, engine:(typeof PHYS_ENGINE!=='undefined'? PHYS_ENGINE : 'old')};
@@ -14,7 +17,8 @@
   if(cut<0 || body.length<1000) return {err:'worker source layout not recognised'};
   const full=src.slice(0,cut)+body+src.slice(cut), script=new vm.Script(full, {filename:'worker.full.js'});
   let spawned=0, posted=0; const T=req('three');
-  const seen=new Set(), phases=[]; let frames=0, renderErr=null;
+  let lab=null; try{ lab=req(path.join(path.dirname(process.mainModule.filename), 'rodlab', 'lab.js')); }catch(e){}
+  let seen=new Set(), phases=[], frames=0, renderErr=null, inWorker=[];
   const sample=()=>{ const st=H.dbg().status, key=st.replace(/[\d.]+/g,'#'); if(!seen.has(key) && phases.length<14){ seen.add(key); phases.push(st.slice(0,170)); }
     if(_par){ try{ parRender(); frames++; }catch(e){ renderErr=String(e && e.message || e).slice(0,200); } } };   // как кадр animate: главный вид следит за попыткой
   global.Worker=class{   // поддельный Worker: тот же исходник в отдельном контексте, сообщения — через очередь событий
@@ -22,7 +26,10 @@
       const sb={ console, setTimeout, clearTimeout, setInterval, clearInterval, performance, MessageChannel, WebAssembly, atob:(typeof atob==='function'? atob : (s)=>Buffer.from(s,'base64').toString('binary')),
         TextDecoder, TextEncoder, URL, Blob:function(){}, navigator:{userAgent:'par-exec', hardwareConcurrency:4}, location:{protocol:'blob:', href:'blob:par-exec', host:''},
         addEventListener(){}, removeEventListener(){}, fetch:async()=>{ throw new Error('no fetch'); }, importScripts(){ sb.THREE=Object.assign({}, T); },
-        postMessage(m){ posted++; if(!me.dead && me.onmessage){ me.onmessage({data:m}); sample(); } } };   // воркер → главный поток: сразу (воркеры здесь делят один поток Node и уступают очередь редко — отложенные сообщения пришли бы все в конце)
+        postMessage(m){ posted++;
+          if(m && (m.type==='done' || (m.type==='progress' && !me.seenProgress))){ if(m.type==='progress') me.seenProgress=true;   // что считает сам воркер: толщина и запретное расстояние в его единицах (в начале счёта и в конце)
+            try{ const q=vm.runInContext('({tc:thickCoef, su:sNominal()/unitLen(), fit:_thickFit, key:constsKey()})', sb); inWorker.push({k:m.k, at:m.type, tc:q.tc, s_over_u:+q.su.toFixed(9), fit:+q.fit.toFixed(6), key:q.key}); }catch(e){ inWorker.push({k:m.k, at:m.type, err:String(e && e.message || e).slice(0,120)}); } }
+          if(!me.dead && me.onmessage){ me.onmessage({data:m}); sample(); } } };   // воркер → главный поток: сразу (воркеры здесь делят один поток Node и уступают очередь редко — отложенные сообщения пришли бы все в конце)
       sb.self=sb; vm.createContext(sb); this.sb=sb;
       try{ script.runInContext(sb); }catch(e){ setImmediate(()=>{ if(me.onerror) me.onerror({message:String(e && e.message || e)}); }); } }
     postMessage(m){ const me=this; setImmediate(()=>{ if(me.dead) return; if(m && m.type==='run' && env.PX_POST) m.postMs=+env.PX_POST; Promise.resolve(me.sb.self.onmessage({data:m})).catch(e=>{ if(me.onerror) me.onerror({message:String(e)}); }); }); }
@@ -30,21 +37,38 @@
   parAvailable=()=>true; _parWorkerURL=()=>'blob:par-exec';
   const seeded=(seed, fn)=>{ const orig=Math.random; let sd=seed; Math.random=()=>{ sd=(Math.imul(sd,1103515245)+12345)&0x7fffffff; return sd/0x7fffffff; }; try{ fn(); } finally{ Math.random=orig; } };
   const knot=env.PX_KNOT||'trefoil', ms=+(env.PX_MS||3);
-  H.el('clear').onclick(); H.setSlider('thick', +(env.PX_THICK||5));
-  if(/^r\d+$/.test(knot)) seeded(+(env.PX_SEED||4242), ()=>{ let t=0; do{ randomKnot(+knot.slice(1)); }while(isUnknot && t++<30); }); else H.clickPreset(knot);
-  H.set({ms}); const t0=performance.now();
-  H.play();
-  out.start={par:!!_par, K:_par? _par.K : null, W:_par? _par.W : null, running:H.running(), kind:_par? _par.kind : null, status:H.dbg().status.slice(0,120)};
-  sample();
-  await new Promise(res=>{ const iv=setInterval(()=>{ if(!_par || performance.now()-t0>+(env.PX_BUD||120000)){ clearInterval(iv); res(); } }, 15); });
-  sample();
-  out.ms=Math.round(performance.now()-t0); out.spawned=spawned; out.posted=posted; out.frames=frames; out.renderErr=renderErr; out.phases=phases;
-  out.end={par:!!_par, running:H.running(), E:_msEnergies.map(e=>(e===undefined? null : +(+e).toFixed(5))), thick:_msThick.slice(), wins:_msWins.length, best:_msBest? +_msBest.E.toFixed(5) : null, N, det:_detRobust(3), normE:+normE().toFixed(5), status:H.dbg().status};
-  const E=out.end.E;
-  out.checks={ startedParallel:out.start.par && out.start.K===ms && out.start.kind==='diagram' && !out.start.running, allSpawned:spawned===ms, finished:!out.end.par && !out.end.running,
-    allFinite:E.length===ms && E.every(e=>e!==null && isFinite(e) && e>=0.99), bestIsMin:out.end.best!==null && Math.abs(out.end.best-Math.min(...E))<1e-9, mainIsBest:Math.abs(out.end.normE-out.end.best)<1e-4*out.end.best,
-    detKept:out.end.det===knotDet, statusDone:/^P done · Min: /.test(out.end.status) && / s parallel$/.test(out.end.status), wins:out.end.wins===ms, renderOk:!renderErr,
-    liveStatus:phases.some(s=>/tries \d+\/\d+ done, \d+ running/.test(s)) && (out.engine!=='rod' || phases.some(s=>/phase [12]\/2: (swelling|straightening)/.test(s)) || frames===0) };
-  out.ok=Object.values(out.checks).every(Boolean);
+  const flat=vs=>{ const a=new Float64Array(3*vs.length); for(let i=0;i<vs.length;i++){ a[3*i]=vs[i].x; a[3*i+1]=vs[i].y; a[3*i+2]=vs[i].z; } return a; };
+  const perim=vs=>{ let t=0; for(let i=0;i<vs.length;i++) t+=vs[i].distanceTo(vs[(i+1)%vs.length]); return t; };
+  async function series(thick){   // одна параллельная серия целиком при заданном положении Thick
+    const r={thick}; seen=new Set(); phases=[]; frames=0; renderErr=null; inWorker=[]; const spawned0=spawned, posted0=posted;
+    H.el('clear').onclick(); H.setSlider('thick', thick);
+    if(/^r\d+$/.test(knot)) seeded(+(env.PX_SEED||4242), ()=>{ let t=0; do{ randomKnot(+knot.slice(1)); }while(isUnknot && t++<30); }); else H.clickPreset(knot);
+    H.set({ms}); const t0=performance.now();
+    H.play();
+    r.start={par:!!_par, K:_par? _par.K : null, W:_par? _par.W : null, running:H.running(), kind:_par? _par.kind : null, thickMain:thickCoef, status:H.dbg().status.slice(0,120)};
+    sample();
+    await new Promise(res=>{ const iv=setInterval(()=>{ if(!_par || performance.now()-t0>+(env.PX_BUD||120000)){ clearInterval(iv); res(); } }, 15); });
+    sample();
+    r.ms=Math.round(performance.now()-t0); r.spawned=spawned-spawned0; r.posted=posted-posted0; r.frames=frames; r.renderErr=renderErr; r.phases=phases; r.inWorker=inWorker;
+    const sWant=3*thickCoef*(perim(verts)/UNIT_DIV)*_thickFit;   // запретное расстояние нарисованной нити: три её диаметра
+    r.end={par:!!_par, running:H.running(), E:_msEnergies.map(e=>(e===undefined? null : +(+e).toFixed(5))), thick:_msThick.slice(), keys:_msKey.slice(), wins:_msWins.length, best:_msBest? +_msBest.E.toFixed(5) : null, bestKey:_msBest? _msBest.key : null, N, det:_detRobust(3), normE:+normE().toFixed(5),
+      clear3D:lab? +lab.clearance(flat(verts), sWant).clear.toFixed(6) : null, status:H.dbg().status};
+    const E=r.end.E, fin=E.filter(e=>e!==null && isFinite(e));
+    r.checks={ startedParallel:r.start.par && r.start.K===ms && r.start.kind==='diagram' && !r.start.running && r.start.thickMain===thick, allSpawned:r.spawned===ms, finished:!r.end.par && !r.end.running,
+      allFinite:E.length===ms && E.every(e=>e!==null && isFinite(e) && e>=0.99),
+      bestIsMin:r.end.best!==null && fin.length>0 && fmtE(r.end.best)===fmtE(Math.min(...fin)),   // правило 3.7: энергия, равная рекордной в показанных цифрах, рекорд не отбирает — сравнение в показанных цифрах (строгий минимум был нестабилен: лифты не засеяны)
+      mainIsBest:Math.abs(r.end.normE-r.end.best)<1e-4*r.end.best,
+      detKept:r.end.det===knotDet, statusDone:/^P done · Min: /.test(r.end.status) && / s parallel$/.test(r.end.status), wins:r.end.wins===ms, renderOk:!renderErr,
+      liveStatus:phases.some(s=>/tries \d+\/\d+ done, \d+ running/.test(s)) && (out.engine!=='rod' || frames===0 || (phases.some(s=>/ · (swelling \d+%|straightening, step \d+) · E /.test(s)) && !phases.some(s=>/phase \d\/\d|· N \d/.test(s)))),
+      workerThick:inWorker.length>=ms && inWorker.every(q=>!q.err && q.tc===thick && q.key===constsKey() && (out.engine!=='rod' || Math.abs(q.s_over_u-3*thick*q.fit)<1e-9)),   // воркер считает с толщиной из сообщения (а не с автоматической)
+      fitsDrawnThread:out.engine!=='rod' || r.end.clear3D===null || r.end.clear3D>=0.999 };   // rod: итог соблюдает запрет 3×D относительно нарисованной нити
+    r.ok=Object.values(r.checks).every(Boolean);
+    return r;
+  }
+  out.A=await series(+(env.PX_THICK||5));
+  const th2=+(env.PX_THICK2!==undefined? env.PX_THICK2 : 8);
+  if(th2>0){ out.B=await series(th2); out.B.autoThickWouldBe=(()=>{ const nc=crossings.length; return Math.max(1, Math.round(5-4*Math.min(nc,100)/100)); })(); out.B.checks.thickNotAutomatic=out.B.autoThickWouldBe!==th2; out.B.ok=Object.values(out.B.checks).every(Boolean); }
+  out.checks=Object.assign({}, ...Object.entries(out.A.checks).map(([k,v])=>({['A_'+k]:v})), ...(out.B? Object.entries(out.B.checks).map(([k,v])=>({['B_'+k]:v})) : []));
+  out.ok=Object.values(out.checks).every(Boolean); out.failed=Object.keys(out.checks).filter(k=>!out.checks[k]);
   return out;
 })()
