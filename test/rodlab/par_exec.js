@@ -44,13 +44,15 @@
     const r={thick}; seen=new Set(); phases=[]; frames=0; renderErr=null; inWorker=[]; const spawned0=spawned, posted0=posted;
     H.el('clear').onclick(); H.setSlider('thick', thick);
     if(/^r\d+$/.test(knot)) seeded(+(env.PX_SEED||4242), ()=>{ let t=0; do{ randomKnot(+knot.slice(1)); }while(isUnknot && t++<30); }); else H.clickPreset(knot);
-    H.set({ms}); const t0=performance.now();
+    r.shownLen=perim(verts); H.set({ms}); const t0=performance.now();   // 5.05-exp: длина нити, показанной до старта
     H.play();
     r.start={par:!!_par, K:_par? _par.K : null, W:_par? _par.W : null, running:H.running(), kind:_par? _par.kind : null, thickMain:thickCoef, status:H.dbg().status.slice(0,120)};
     sample();
     await new Promise(res=>{ const iv=setInterval(()=>{ if(!_par || performance.now()-t0>+(env.PX_BUD||120000)){ clearInterval(iv); res(); } }, 15); });
     sample();
     r.ms=Math.round(performance.now()-t0); r.spawned=spawned-spawned0; r.posted=posted-posted0; r.frames=frames; r.renderErr=renderErr; r.phases=phases; r.inWorker=inWorker;
+    r.winLens=_msWins.map(w=>perim(w.verts)); r.finalLen=perim(verts);   // 5.05-exp: длина нити каждой попытки (окна) и итога в главном виде
+    r.lenDev=out.engine==='rod'? Math.max(Math.abs(r.finalLen/r.shownLen-1), ...r.winLens.map(L=>Math.abs(L/r.shownLen-1))) : null;
     const sWant=3*thickCoef*(perim(verts)/UNIT_DIV)*_thickFit;   // запретное расстояние нарисованной нити: три её диаметра
     r.end={par:!!_par, running:H.running(), E:_msEnergies.map(e=>(e===undefined? null : +(+e).toFixed(5))), thick:_msThick.slice(), keys:_msKey.slice(), wins:_msWins.length, best:_msBest? +_msBest.E.toFixed(5) : null, bestKey:_msBest? _msBest.key : null, N, det:_detRobust(3), normE:+normE().toFixed(5),
       clear3D:lab? +lab.clearance(flat(verts), sWant).clear.toFixed(6) : null, status:H.dbg().status};
@@ -62,7 +64,8 @@
       detKept:r.end.det===knotDet, statusDone:/^P done · Min: /.test(r.end.status) && / s parallel$/.test(r.end.status), wins:r.end.wins===ms, renderOk:!renderErr,
       liveStatus:phases.some(s=>/tries \d+\/\d+ done, \d+ running/.test(s)) && (out.engine!=='rod' || frames===0 || (phases.some(s=>/ · (swelling \d+%|straightening, step \d+) · E /.test(s)) && !phases.some(s=>/phase \d\/\d|· N \d/.test(s)))),
       workerThick:inWorker.length>=ms && inWorker.every(q=>!q.err && q.tc===thick && q.key===constsKey() && (out.engine!=='rod' || Math.abs(q.s_over_u-3*thick*q.fit)<1e-9)),   // воркер считает с толщиной из сообщения (а не с автоматической)
-      fitsDrawnThread:out.engine!=='rod' || r.end.clear3D===null || r.end.clear3D>=0.999 };   // rod: итог соблюдает запрет 3×D относительно нарисованной нити
+      fitsDrawnThread:out.engine!=='rod' || r.end.clear3D===null || r.end.clear3D>=0.999,
+      oneLength:out.engine!=='rod' || (r.winLens.length===ms && r.lenDev<1e-6) };   // 5.05-exp (разбор): попытки параллельной серии — той же длины, что нить, показанная до старта (воркер получает длину в сообщении; допуск 1e-6 — итог возвращается одинарной точностью)   // rod: итог соблюдает запрет 3×D относительно нарисованной нити
     r.ok=Object.values(r.checks).every(Boolean);
     return r;
   }

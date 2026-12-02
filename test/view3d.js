@@ -174,27 +174,32 @@
       res.expand={isMax, expanded:Math.abs(e1-big)<1e-12, collapsed:Math.abs(e2-small)<1e-12, back:_msMax===null}; }catch(e){ res.expand={err:String(e).slice(0,200)}; }
     // раскрытое ЖИВОЕ окно параллельной серии: правило — цель, радиус идёт к ней во времени (контакт разомкнулся между двумя снимками)
     try{ const w=_msWins[0], n=300, mk=(gap)=>{ const a=[], R1=20, rr=0.5*thickCoef*unitLen(), b=(gap>0)? 1-gap/(2*R1) : 0; for(let i=0;i<n;i++){ const u=2*Math.PI*i/n, x=R1*Math.cos(u); a.push(new THREE.Vector3(x, R1*Math.sin(u)*(1-b*Math.exp(-(x/6)*(x/6))), 0)); } return a; };
-      const ph=0.5*thickCoef*unitLen()*0.6, A=mk(6*ph), B=mk(0); _msMax=w; w.fatR=0; w.fatT=0; const r0=msWinRad(w, A, ph, true); await new Promise(r=>setTimeout(r, 40)); const r1=msWinRad(w, A, ph, true); await new Promise(r=>setTimeout(r, 40)); const r2=msWinRad(w, B, ph, true);
+      const ph=0.5*thickCoef*unitLen()*0.6, A=mk(6*ph), B=mk(0); _msMax=w; w.fatR=0; w.fatT=0; const r0=msWinRad(w, A, ph, true); await new Promise(r=>setTimeout(r, 40)); const r1=msWinRad(w, A, ph, true), tA=performance.now(); await new Promise(r=>setTimeout(r, 40)); const tB=performance.now(), r2=msWinRad(w, B, ph, true), dtReal=Math.min(0.25, (tB-tA)/1000+0.004);   // настоящая пауза (на занятой машине 40 мс растягиваются) — предел шага считается от неё
       const ruleB=fatRadius(B, ph, viewRadius(B), V().minR), exact=msWinRad(w, B, ph, false); _msMax=null; const sm=msWinRad(w, B, ph, true);
-      res.liveMax={contact:+(r0/ph).toFixed(3), same:+(r1/r0).toFixed(4), step:+(r2/r1).toFixed(4), ruleJump:+(ruleB/r1).toFixed(3), finished:Math.abs(exact-ruleB)<1e-12, small:Math.abs(sm-Math.max(ph, V().winR*viewRadius(B)))<1e-12}; }catch(e){ res.liveMax={err:String(e).slice(0,200)}; }
+      res.liveMax={contact:+(r0/ph).toFixed(3), same:+(r1/r0).toFixed(4), step:+(r2/r1).toFixed(4), dt:+dtReal.toFixed(3), stepMax:+Math.pow(ruleB/r1, 1-Math.exp(-dtReal/V().fatUp)).toFixed(4), ruleJump:+(ruleB/r1).toFixed(3), finished:Math.abs(exact-ruleB)<1e-12, small:Math.abs(sm-Math.max(ph, V().winR*viewRadius(B)))<1e-12}; }catch(e){ res.liveMax={err:String(e).slice(0,200)}; }
     // выбор попытки во время параллельной серии (счёт идёт у воркеров, главный вид показывал большую форму): трубка — сразу по правилу СВОЕГО вида (сначала кадр, потом трубка; другая нить — без сглаживания)
     try{ const w=_msWins[0]; window.__knotSetVerts(ring(40, 500)); _fatOn=true; const keepPar=_par; _par={preview:null}; msShowWin(w); const b=tubeMesh.geometry.parameters.radius, rule=fatRadius(verts, tubeRadius, viewRadius(), V().minR); _par=keepPar; _fatOn=false;
       res.showInSeries={ratio:+(b/rule).toFixed(9), viewR:+V().viewR.toFixed(3), R:+viewRadius().toFixed(3)}; }catch(e){ _par=null; _fatOn=false; res.showInSeries={err:String(e).slice(0,200)}; }
-    C.win=ok && rows.length>=2 && res.expand.isMax===true && res.expand.expanded && res.expand.collapsed && res.expand.back && res.liveMax.ruleJump>1.3 && res.liveMax.step>1 && res.liveMax.step<1.12 && Math.abs(res.liveMax.same-1)<1e-9 && res.liveMax.finished && res.liveMax.small
+    C.win=ok && rows.length>=2 && res.expand.isMax===true && res.expand.expanded && res.expand.collapsed && res.expand.back && res.liveMax.ruleJump>1.3 && res.liveMax.step>1 && res.liveMax.step<=res.liveMax.stepMax*1.0005 && res.liveMax.stepMax<0.6*res.liveMax.ruleJump && Math.abs(res.liveMax.same-1)<1e-9 && res.liveMax.finished && res.liveMax.small
       && res.showInSeries.ratio===1 && res.showInSeries.viewR===res.showInSeries.R; res.rows=rows; out.win=res; }
 
   if(want('length')){ const res={}; const len=()=>{ let L=0, mn=Infinity, mx=0; for(let i=0;i<N;i++){ const a=verts[i], b=verts[(i+1)%N], e=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z); L+=e; if(e<mn) mn=e; if(e>mx) mx=e; } return {L, mn, mx}; };
-    fresh(2); seeded(4343, ()=>{ let t=0; do{ randomKnot(30); }while(isUnknot && t++<30); }); H.set({ms:1}); res.diagram=+len().L.toFixed(4);
+    fresh(2); seeded(4343, ()=>{ let t=0; do{ randomKnot(30); }while(isUnknot && t++<30); }); H.set({ms:1}); const Ldiag=len().L; res.diagram=+Ldiag.toFixed(4);
     let lo=Infinity, hi=0, emn=Infinity, emx=0, nS=0, nP=0, e0=null; const note=()=>{ const q=len(); lo=Math.min(lo,q.L); hi=Math.max(hi,q.L); if(!e0) e0=[+q.mn.toFixed(6), +q.mx.toFixed(6)]; if(_inflate>=1){ emn=Math.min(emn,q.mn); emx=Math.max(emx,q.mx); } };   // рёбра лифта чуть разной длины: ядро выравнивает их за первые шаги набухания (сумма та же) — постоянство рёбер меряем после набухания
-    seeded(11, ()=>{ H.play(); H.step(1); note(); let st=0; while(H.running() && st<400000){ H.step(20); st+=20; nP++; note(); } }); res.afterP=+len().L.toFixed(4);
+    seeded(11, ()=>{ H.play(); H.step(1); note(); let st=0; while(H.running() && st<400000){ H.step(20); st+=20; nP++; note(); } }); const LafterP=len().L; res.afterP=+LafterP.toFixed(4);
     seeded(12, ()=>{ H.el('stir1').onclick(); let st=0; while(H.running() && st<400000){ H.step(10); st+=10; if(_stir || _sw) nS++; note(); } });
-    res.afterS=+len().L.toFixed(4); res.edgesAtStart=e0; res.span={L:[+lo.toFixed(6), +hi.toFixed(6)], edge:[+emn.toFixed(7), +emx.toFixed(7)], samplesP:nP, samplesS:nS}; res.status=H.dbg().status.slice(0,120);
+    const LafterS=len().L; res.afterS=+LafterS.toFixed(4); res.edgesAtStart=e0; res.span={L:[+lo.toFixed(6), +hi.toFixed(6)], edge:[+emn.toFixed(7), +emx.toFixed(7)], samplesP:nP, samplesS:nS}; res.status=H.dbg().status.slice(0,120);
     // у каждой попытки серии — свой лифт диаграммы и своя длина (печатается; в ok не входит)
     // 5.05-exp: длина нити — одна на весь путь узла: у каждой попытки серии свой лифт диаграммы (и своё число вершин), но длина — базового лифта, показанного до старта
     fresh(2); seeded(4343, ()=>{ let t=0; do{ randomKnot(30); }while(isUnknot && t++<30); }); H.set({ms:4}); const base=len().L, tries=[]; let lastStart=-1; const Ns=new Set();
     seeded(21, ()=>{ H.play(); let st=0; while(H.running() && st<400000){ if(_rodStarts!==lastStart){ lastStart=_rodStarts; tries.push(len().L); Ns.add(N); } H.step(5); st+=5; tries.push(len().L); } });
     const dev=Math.max(...tries.map(L=>Math.abs(L/base-1))); res.tries={base:+base.toFixed(6), starts:_rodStarts, samples:tries.length, vertexCounts:[...Ns], maxDev:+dev.toExponential(2), liftLen0:+_liftLen0.toFixed(6)};
-    C.length=nS>50 && nP>5 && (hi-lo)<=1e-9*hi && (emx-emn)<=1e-9*emx && res.afterS===res.afterP && Math.abs(res.afterP/res.diagram-1)<1e-9 && _rodStarts>=4 && Ns.size>=2 && dev<1e-9 && Math.abs(_liftLen0/base-1)<1e-12; out.length=res; }
+    const l0ok=Math.abs(_liftLen0/base-1)<1e-12, starts0=_rodStarts;
+    // пресет: показанная затравка — база длины; последовательные попытки той же длины (параллельные — в rodlab/par_exec.js)
+    const pres={}; let okPreset=true; for(const key of ['trefoil','septafoil']){ fresh(5); H.clickPreset(key); H.set({ms:2}); const shown=len().L, ls=[]; let ls0=-1; seeded(31, ()=>{ H.play(); let st=0; while(H.running() && st<200000){ if(_rodStarts!==ls0){ ls0=_rodStarts; } H.step(5); st+=5; ls.push(len().L); } });
+      const dv=Math.max(...ls.map(L=>Math.abs(L/shown-1)), Math.abs(_liftLen0/shown-1)); pres[key]={shown:+shown.toFixed(6), dev:+dv.toExponential(2), samples:ls.length}; if(!(dv<1e-9) || ls.length<10) okPreset=false; } res.preset=pres;
+    res.devs={SP:+(LafterS/LafterP-1).toExponential(2), Pdiag:+(LafterP/Ldiag-1).toExponential(2), span:+((hi-lo)/hi).toExponential(2), edge:+((emx-emn)/emx).toExponential(2), okPreset, starts:starts0, Ns:Ns.size, dev:+dev.toExponential(2), l0ok, nS, nP};
+    C.length=nS>50 && nP>5 && (hi-lo)<=1e-9*hi && (emx-emn)<=1e-9*emx && Math.abs(LafterS/LafterP-1)<1e-12 && Math.abs(LafterP/Ldiag-1)<1e-9 && okPreset && starts0>=4 && Ns.size>=2 && dev<1e-9 && l0ok; out.length=res; }
 
   if(want('edge')){ fresh(5); const res={}; const DT=1/60, deg=r=>r*180/Math.PI, rad=d=>d*Math.PI/180;
     const basis=(nrm)=>{ const n=new THREE.Vector3(nrm[0],nrm[1],nrm[2]).normalize(), u=Math.abs(n.x)>0.9? new THREE.Vector3(0,1,0) : new THREE.Vector3(1,0,0); u.addScaledVector(n,-u.dot(n)).normalize(); return {n, u, w:new THREE.Vector3().crossVectors(n,u)}; };
@@ -204,11 +209,11 @@
     { const thr=deg(Math.asin(VIEW.edge)), toA=deg(Math.asin(VIEW.edgeTo)); let n=0, turned=0, bad=[], maxTurn=0, lifted=0, other=0;
       for(const nrm of [[0,1,0],[1,0,0],[0,0,1],[1,1,1],[0.3,-0.8,0.5],[0.99,-0.1,0],[0.2,0.1,-1]]){ const B=basis(nrm);
         for(const sh of [[1,0],[0.6,0],[1,0.05],[0.25,0.02]]){ const vs=flat(20, 240, B, sh[0], sh[1]);
-          for(const el of [0, 5, 15, 24, 26, 40, 89]) for(const az of [0, 1.1, 2.6, 4.4]) for(const side of [1,-1]){ const dir=dirAt(B, el, az, side), d0=dir.clone(), d1=unEdgeDir(vs, dir, VIEW.minY); n++;
+          for(const el of [0, 5, 15, thr-0.6, thr+0.6, 40, 89]) for(const az of [0, 1.1, 2.6, 4.4]) for(const side of [1,-1]){ const dir=dirAt(B, el, az, side), d0=dir.clone(), d1=unEdgeDir(vs, dir, VIEW.minY); n++;
             const pn=(()=>{ let cx=0,cy=0,cz=0; for(const v of vs){ cx+=v.x; cy+=v.y; cz+=v.z; } return B.n; })();   // нормаль плоскости формы: у «бугристой» (bump) главная ось та же с точностью до долей градуса
             if(dir.distanceTo(d0)>0){ bad.push(['input changed', nrm, el]); continue; }
-            if(el>thr+1.5){ if(d1!==null) bad.push(['turn not needed', nrm, sh, el, az, side]); continue; }
-            if(el<thr-1.5){ if(!d1){ bad.push(['no turn', nrm, sh, el, az, side]); continue; } turned++;
+            if(el>thr+0.3){ if(d1!==null) bad.push(['turn not needed', nrm, sh, el, az, side]); continue; }
+            if(el<thr-0.3){ if(!d1){ bad.push(['no turn', nrm, sh, el, az, side]); continue; } turned++;
               const lim=Math.min(VIEW.minY, dir.y), c=Math.abs(d1.dot(pn)), ang=deg(dir.angleTo(d1)), isLift=d1.y<=lim+1e-6, sameSide=(d1.dot(pn)*dir.dot(pn)>=-1e-9);
               if(isLift) lifted++; if(!sameSide) other++; if(ang>maxTurn) maxTurn=ang;
               if(Math.abs(d1.length()-1)>1e-9 || d1.y<lim-1e-9) bad.push(['unit/floor', nrm, sh, el, az, side, d1.y, lim]);
@@ -220,10 +225,14 @@
       const vol=[]; for(let i=0;i<300;i++){ const t=2*Math.PI*i/300; vol.push(new THREE.Vector3((2+Math.cos(3*t))*Math.cos(2*t), (2+Math.cos(3*t))*Math.sin(2*t), 2*Math.sin(3*t)).multiplyScalar(5)); }
       let volNull=0; for(let k=0;k<40;k++){ const d=new THREE.Vector3(Math.sin(k*1.3), Math.cos(k*0.7), Math.sin(k*2.1+1)).normalize(); if(unEdgeDir(vol, d, VIEW.minY)===null) volNull++; }
       const few=unEdgeDir(vol.slice(0,5), new THREE.Vector3(0,0,1), VIEW.minY);
-      res.rule={cases:n, turned, bad:bad.slice(0,6), badN:bad.length, maxTurn:+maxTurn.toFixed(1), lifted, otherSide:other, volNull, few:few===null};
-      C.edgeRule=bad.length===0 && turned>300 && volNull===40 && few===null && other>0 && lifted>0; }
+      // порог плоскости: форма с толщиной 0.4 ширины — плоская (ребром не оставляют), 0.6 — объёмная (не трогают); flat(…, bump) даёт √(λ₃/λ₂) = bump·√… — меряем само отношение
+      const ratio=(vs)=>{ let cx=0,cy=0,cz=0; for(const v of vs){ cx+=v.x; cy+=v.y; cz+=v.z; } const n=vs.length; cx/=n; cy/=n; cz/=n; let xx=0,xy=0,xz=0,yy=0,yz=0,zz=0; for(const v of vs){ const x=v.x-cx,y=v.y-cy,z=v.z-cz; xx+=x*x; xy+=x*y; xz+=x*z; yy+=y*y; yz+=y*z; zz+=z*z; } const e=jacobiEig([[xx,xy,xz],[xy,yy,yz],[xz,yz,zz]]).vals.slice().sort((a,b)=>b-a); return Math.sqrt(Math.max(0,e[2])/e[1]); };
+      const Bf=basis([0.1,1,0.2]), thin=flat(20, 300, Bf, 1, 0.42), fatS=flat(20, 300, Bf, 1, 0.58), dEdge=dirAt(Bf, 3, 0.9, 1), rT=ratio(thin), rF=ratio(fatS), tT=unEdgeDir(thin, dEdge, VIEW.minY), tF=unEdgeDir(fatS, dEdge, VIEW.minY);
+      const flatOk=rT>0.38 && rT<VIEW.flat-0.03 && rF>VIEW.flat+0.03 && rF<0.62 && tT!==null && tF===null;
+      res.rule={cases:n, turned, bad:bad.slice(0,6), badN:bad.length, maxTurn:+maxTurn.toFixed(1), lifted, otherSide:other, volNull, few:few===null, flat:{thin:+rT.toFixed(3), fat:+rF.toFixed(3), thinTurns:tT!==null, fatTurns:tF!==null}};
+      C.edgeRule=bad.length===0 && turned>300 && volNull===40 && few===null && other>0 && lifted>0 && flatOk; }
     // (2) главный вид: счёт кончился, кольцо стоит ребром → плавный доворот до 37° над плоскостью
-    const B0=basis([0.2,1,0.1]), put=(el, az)=>{ window.__knotSetVerts(flat(30, 400, B0, 1, 0).map(v=>[v.x,v.y,v.z])); const d=dirAt(B0, el, az||0.7, 1); camera.position.copy(d.multiplyScalar(V().fitD)); controls.update(); _camTurn=null; _viewLive=false; };
+    const B0=basis([0.2,1,0.1]), put=(el, az)=>{ window.__knotSetVerts(flat(30, 400, B0, 1, 0).map(v=>[v.x,v.y,v.z])); const d=dirAt(B0, el, az||0.7, 1); camera.position.copy(d.multiplyScalar(V().fitD)); controls.update(); _camTurn=null; _viewLive=false; _viewStop=false; _camHeld=false; };
     const elev=()=>deg(Math.asin(Math.min(1, Math.abs(camera.position.clone().normalize().dot(B0.n)))));
     const frames=(sec, live, hook)=>{ const n=Math.round(sec/DT); let maxStep=0, mono=true, prevE=elev(), prev=camera.position.clone().normalize(); const d0=camD();
       for(let i=0;i<n;i++){ running=live; fatFollow(DT); camFollow(DT); controls.update(); camClip(); if(hook) hook(i); const cur=camera.position.clone().normalize(), st=deg(prev.angleTo(cur)); if(st>maxStep) maxStep=st; const e=elev(); if(e<prevE-1e-6) mono=false; prevE=e; prev=cur; }
@@ -248,6 +257,27 @@
       const B1=basis([1,0,0]); let minY=9; for(let i=0;i<90;i++){ fatFollow(DT); camFollow(DT); controls.update(); const y=camera.position.clone().normalize().y; if(y<minY) minY=y; }
       const c=Math.abs(camera.position.clone().normalize().dot(B1.n)); res.below={y0:+y0.toFixed(3), minY:+minY.toFixed(3), endY:+camera.position.clone().normalize().y.toFixed(3), c:+c.toFixed(3)}; }
     const okBelow=res.below.minY>=res.below.y0-1e-6 && res.below.c>=VIEW.edge-0.12;
+    // разбор 5.05: (а) ближняя сторона плоскости под полом — главный вид уходит на другую (camUnedge обязан передать minY)
+    { const Bt=basis([0,-0.8,0.6]); window.__knotSetVerts(flat(30, 400, Bt, 1, 0).map(v=>[v.x,v.y,v.z])); const inp=new THREE.Vector3(0,0.6,0.8), d=inp.clone().addScaledVector(Bt.n, 0.05).normalize(); camera.position.copy(d.multiplyScalar(V().fitD)); controls.update(); _camTurn=null; _viewLive=false; _viewStop=false; _camHeld=false;
+      const y0=camera.position.clone().normalize().y; frames(0.2, true); let minY=9; const n=Math.round((VIEW.turn+0.3)/DT); for(let i=0;i<n;i++){ fatFollow(DT); camFollow(DT); controls.update(); const y=camera.position.clone().normalize().y; if(y<minY) minY=y; }
+      const dE=camera.position.clone().normalize(); res.floor={y0:+y0.toFixed(3), minY:+minY.toFixed(3), endY:+dE.y.toFixed(3), c:+Math.abs(dE.dot(Bt.n)).toFixed(3)}; }
+    const okFloor=res.floor.y0>0.5 && res.floor.minY>=VIEW.minY-1e-9 && Math.abs(res.floor.c-VIEW.edgeTo)<0.01 && res.floor.endY>0.9;
+    // (б) медленные кадры (программная отрисовка, возврат вкладки): доворот не проходит одним скачком — шаг времени доворота не длиннее 0.1 с
+    { put(4); frames(0.2, true); const prev0=camera.position.clone().normalize(); let maxSt=0, nTurn=0, prev=prev0; for(let i=0;i<14;i++){ running=false; fatFollow(0.5); camFollow(0.5); controls.update(); const cur=camera.position.clone().normalize(), st=deg(prev.angleTo(cur)); if(st>maxSt) maxSt=st; if(st>1e-6) nTurn++; prev=cur; }
+      res.slow={maxStep:+maxSt.toFixed(2), framesTurning:nTurn, el:+elev().toFixed(2), turning:!!_camTurn}; }
+    const okSlow=res.slow.framesTurning>=7 && res.slow.maxStep<7.5 && Math.abs(res.slow.el-deg(Math.asin(VIEW.edgeTo)))<0.5 && !res.slow.turning;
+    // (в) пользователь держит вид мышью в момент конца счёта (start был ДО конца) — доворот не начинается и после отпускания
+    put(4); frames(0.2, true); controls.dispatchEvent({type:'start'}); const h1=frames(0.5, false); controls.dispatchEvent({type:'end'}); const h2=frames(1, false); res.held={during:h1, after:h2, held:_camHeld};
+    const okHeld=!h1.turning && h1.maxStep<1e-6 && !h2.turning && h2.maxStep<1e-6 && _camHeld===false;
+    // (г) счёт остановлен кнопкой Stop — вид не трогается; следующий конец счёта (сам) — доворачивается. Флаг ставит настоящий обработчик кнопки
+    put(4); frames(0.2, true); _viewStop=true; const u1=frames(1, false); const flagAfter=_viewStop; frames(0.2, true); const u2=frames(VIEW.turn+0.3, false);
+    fresh(5); H.clickPreset('trefoil'); H.set({ms:1}); H.play(); H.step(3); const wasRunning=H.running(); H.play(); const stopFlag=_viewStop, stopped=!H.running(); H.play(); const resumeFlag=_viewStop; if(H.running()) H.play();
+    res.stop={afterStop:u1, flagAfter, nextEnd:u2, wasRunning, stopFlag, stopped, resumeFlag};
+    const okStop=!u1.turning && u1.maxStep<1e-6 && flagAfter===false && Math.abs(u2.el-deg(Math.asin(VIEW.edgeTo)))<0.5 && wasRunning && stopFlag===true && stopped && resumeFlag===false;
+    // (д) доворот, начатый показом попытки посреди параллельной серии (_par считается «идёт счёт»), не отменяется; новый счёт из покоя — отменяет
+    put(4); _viewLive=true; const par0=_par; _par={preview:null, jobs:[], results:[], active:new Set()}; camUnedge(); const pStart=!!_camTurn; let pMax=0; { let prev=camera.position.clone().normalize(); for(let i=0;i<Math.round((VIEW.turn+0.2)/DT);i++){ camFollow(DT); controls.update(); const cur=camera.position.clone().normalize(); pMax=Math.max(pMax, deg(prev.angleTo(cur))); prev=cur; } }
+    const pEl=elev(), pTurning=!!_camTurn; _par=par0; _viewLive=false; res.par={started:pStart, el:+pEl.toFixed(2), maxStep:+pMax.toFixed(3), turning:pTurning};
+    const okPar=pStart && Math.abs(pEl-deg(Math.asin(VIEW.edgeTo)))<0.5 && pMax<1.6 && !pTurning;
     // новый узел посреди доворота — вид по умолчанию, доворот забыт
     put(4); frames(0.1, true); frames(0.1, false); const wasTurn=!!_camTurn; fitCamera(false); res.fresh={wasTurn, turn:!!_camTurn}; const okFresh=wasTurn && !_camTurn;
     // (3) окна попыток: плоская форма в окне — не ребром; окно, которое вращал пользователь, не трогается; показ попытки из окна в главном виде — доворот
@@ -259,13 +289,14 @@
       const r2=msWinUnedge(w);                                               // уже видно — второй раз не трогается
       edgeOn(); w.turned=true; const r3=msWinUnedge(w), c3=Math.abs(wdir().dot(B.n)); w.turned=false;
       edgeOn(); msWinUpdate(w, flat(12, keep.length, B, 1, 0), 1.0, '', 1); const c4=Math.abs(wdir().dot(B.n));   // новая форма живого окна (конец попытки параллельной серии)
-      const hasEv=typeof w.controls.dispatchEvent==='function'; if(hasEv) w.controls.dispatchEvent({type:'start'}); const turnedByEvent=w.turned===true; w.turned=false;
+      const hasEv=typeof w.controls.dispatchEvent==='function'; w.turned=false; if(hasEv){ w.controls.dispatchEvent({type:'start'}); w.controls.dispatchEvent({type:'end'}); } const clickTurned=w.turned===true;   // щелчок выбора / колесо: start и end без смены направления — окно не «повёрнуто»
+      if(hasEv){ w.controls.dispatchEvent({type:'start'}); const t=w.controls.target, off=w.camera.position.clone().sub(t); off.applyAxisAngle(new THREE.Vector3(0,1,0), 0.3); w.camera.position.copy(t).add(off); w.controls.dispatchEvent({type:'end'}); } const turnedByEvent=w.turned===true; w.turned=false;
       // показ попытки в главном виде: её форма — кольцо ребром к главной камере
       const md=camera.position.clone().normalize(), Bm=basis([md.y, -md.x, 0.0001]); w.verts=flat(12, keep.length, Bm, 1, 0); _camTurn=null; msShowWin(w); const showTurn=!!_camTurn, cShow0=Math.abs(camera.position.clone().normalize().dot(Bm.n));
       for(let i=0;i<Math.round((VIEW.turn+0.2)/DT);i++){ camFollow(DT); controls.update(); } const cShow1=Math.abs(camera.position.clone().normalize().dot(Bm.n));
-      Object.assign(wres, {c0:+c0.toFixed(3), r1, c1:+c1.toFixed(3), lenKept:+(len1/len0).toFixed(9), r2, r3, c3:+c3.toFixed(3), c4:+c4.toFixed(3), turnedByEvent, showTurn, cShow0:+cShow0.toFixed(3), cShow1:+cShow1.toFixed(3)});
-      okWin=c0<0.1 && r1===true && Math.abs(c1-VIEW.edgeTo)<1e-6 && Math.abs(len1/len0-1)<1e-9 && r2===false && r3===false && c3<0.1 && Math.abs(c4-VIEW.edgeTo)<1e-6 && turnedByEvent && showTurn && cShow0<0.1 && Math.abs(cShow1-VIEW.edgeTo)<0.01; }
-    res.win=wres; res.checks={okTurn, okGrab, okRerun, okStill, okBelow, okFresh, okWin};
-    C.edge=okTurn && okGrab && okRerun && okStill && okBelow && okFresh && okWin; out.edge=res; }
+      Object.assign(wres, {c0:+c0.toFixed(3), r1, c1:+c1.toFixed(3), lenKept:+(len1/len0).toFixed(9), r2, r3, c3:+c3.toFixed(3), c4:+c4.toFixed(3), turnedByEvent, clickTurned, showTurn, cShow0:+cShow0.toFixed(3), cShow1:+cShow1.toFixed(3)});
+      okWin=c0<0.1 && r1===true && Math.abs(c1-VIEW.edgeTo)<1e-6 && Math.abs(len1/len0-1)<1e-9 && r2===false && r3===false && c3<0.1 && Math.abs(c4-VIEW.edgeTo)<1e-6 && turnedByEvent && !clickTurned && showTurn && cShow0<0.1 && Math.abs(cShow1-VIEW.edgeTo)<0.01; }
+    res.win=wres; res.checks={okTurn, okGrab, okRerun, okStill, okBelow, okFloor, okSlow, okHeld, okStop, okPar, okFresh, okWin};
+    C.edge=okTurn && okGrab && okRerun && okStill && okBelow && okFloor && okSlow && okHeld && okStop && okPar && okFresh && okWin; out.edge=res; }
 
   out.ok=Object.keys(C).length>0 && Object.values(C).every(Boolean); return out; })()

@@ -1877,6 +1877,7 @@ function initVerts3D(fn){
   if(tl>1e-6){ const f=(N*L0)/tl; for(const v of verts) v.multiplyScalar(f); }
   resampleEqualArc();
   recenter();
+  if(PHYS_ENGINE==='rod'){ let t=0; for(let i=0;i<N;i++) t+=verts[i].distanceTo(verts[(i+1)%N]); if(t>0) _liftLen0=t; }   // 5.05-exp (разбор): длина нити пресета — длина ПОКАЗАННОЙ затравки (базовый лифт строился до расстановки проходов, а ресэмпл сдвигает длину ещё на ~1e-5): попытки приводятся к ней
   updateGeomUnits();   // 4.39-exp: ресэмпл меняет L0 — радиус трубки берётся от нового ребра (пресеты рисовались на ~1e-5 мимо заданной толщины; только отрисовка, физика tubeRadius не читает)
 }
 
@@ -7330,7 +7331,7 @@ function initGL(){
   controls=new THREE.OrbitControls(camera, glCv);
   controls.enableDamping=true; controls.dampingFactor=0.08;
   controls.enablePan=false;              // без панорамы → узел всегда по центру
-  if(controls.addEventListener) controls.addEventListener('start', ()=>{ _camTurn=null; });   // 5.05-exp: пользователь взялся за вид — доворот «не ребром» отменён
+  if(controls.addEventListener){ controls.addEventListener('start', ()=>{ _camTurn=null; _camHeld=true; }); controls.addEventListener('end', ()=>{ _camHeld=false; }); }   // 5.05-exp: пользователь взялся за вид — доворот «не ребром» отменён, и пока он держит вид, новый не начинается
   controls.target.set(0,0,0);
 
   // свет — со всех сторон, чтобы узел был виден целиком в любом ракурсе,
@@ -7578,7 +7579,8 @@ function msResultAdd(k, E, vs, note, thick){
     const dist=R/Math.tan(cam.fov*Math.PI/360)*1.2+R*0.6;
     cam.position.set(0.32,0.30,1).normalize().multiplyScalar(dist);
     const ctl=new THREE.OrbitControls(cam, view); ctl.enablePan=false; ctl.enableDamping=true; ctl.dampingFactor=0.08; ctl.target.set(0,0,0); ctl.update();
-    if(ctl.addEventListener) ctl.addEventListener('start', ()=>{ w.turned=true; });   // 5.05-exp: пользователь сам повернул это окно — его ракурс больше не трогается (msWinUnedge)
+    if(ctl.addEventListener){ let d0=null; const dirNow=()=>cam.position.clone().sub(ctl.target).normalize();   // 5.05-exp: пользователь сам повернул это окно — его ракурс больше не трогается (msWinUnedge). Щелчок выбора и колесо у OrbitControls тоже дают start — «повёрнуто» только если между start и end взгляд сменил направление
+      ctl.addEventListener('start', ()=>{ d0=dirNow(); }); ctl.addEventListener('end', ()=>{ if(d0 && d0.angleTo(dirNow())>0.01) w.turned=true; d0=null; }); }
     // клик (без протяжки — протяжка вращает) ВЫБИРАЕТ окно: его попытка — в главном виде (2.40); двойной клик по заголовку раскрывает окно на всё 3D-поле, крестик сворачивает
     let pd=null;
     el.addEventListener('pointerdown', ev=>{ pd={x:ev.clientX, y:ev.clientY, t:performance.now(), tgt:ev.target}; });
@@ -7789,7 +7791,7 @@ const VIEW={ att:0.25, rel:1.6, band:0.86, fill:0.94, rest:0.3, jump:0.75,   // 
   flat:0.5, edge:0.42, edgeTo:0.6, turn:0.8, minY:0.1 };   // «не ребром к зрителю» (5.05-exp): форма плоская, если её толщина меньше flat ширины (по главным осям); ребром — взгляд ближе чем asin(edge) = 25° к её плоскости; доворот — до asin(edgeTo) = 37° за turn секунд; камера не ниже minY (доля единичного направления: над полом)   // наименьшая толщина показа: доля радиуса вида (главный вид; окно попытки), не толще cap просвета между прядями и capK радиуса изгиба (fatRadius); hard/hardK — жёсткий потолок сглаженной толщины, fatUp/fatDn — её постоянные времени вверх и вниз (с)
 let _fitR=0;    // радиус узла при последнем кадрировании
 let _viewR=0, _viewT=0, _fitD=0, _camTs=0, _viewK=1, _tubeShown=0, _viewRel=false, _viewLastR=0;   // радиус вида (сглаженный) и его цель; расстояние камеры «узел точно в кадре» для _viewR; метка времени прошлого кадра; масштаб сцены; радиус нарисованной трубки; идёт ли ленивый спад; радиус узла на прошлом кадре
-let _camTurn=null, _viewLive=false;   // идущий доворот вида (unEdge) и «шёл ли счёт на прошлом кадре»
+let _camTurn=null, _viewLive=false, _camHeld=false, _viewStop=false;   // идущий доворот вида (unEdge); «шёл ли счёт на прошлом кадре»; пользователь держит вид мышью (между событиями start и end у OrbitControls); счёт остановлен кнопкой Stop (доворота на этот конец счёта нет)
 let _fatR=0, _fatTgt=0, _fatHard=Infinity, _fatOn=false, _fatFor=null;   // толщина показа главного вида: сглаженный радиус, цель (правило fatRadius), жёсткий потолок формы, идёт ли доводка, массив вершин, для которого она считалась (mainTubeRadius, fatFollow, fatSync)
 function fitDist(R, cam){ const c=cam||camera, fov=c.fov*Math.PI/180, aspect=Math.max(0.35, c.aspect||1); return Math.max(R/Math.tan(fov/2), R/(Math.tan(fov/2)*aspect))*1.25 + R*0.6; }
 function viewRadius(vs){ let R=0; for(const v of (vs||verts)){ const d=v.x*v.x+v.y*v.y+v.z*v.z; if(d>R) R=d; } return Math.max(Math.sqrt(R), 2); }   // камера смотрит в начало координат — радиус от него же (узел центрирован)
@@ -7842,7 +7844,8 @@ function unEdgeDir(vs, dir, minY){   // dir — единичное направ�
   return out.normalize();
 }
 function camUnedge(){   // начать плавный доворот главного вида, если показанная форма стоит ребром
-  if(!camera || !verts.length) return false; const d0=camera.position.clone(); if(d0.length()<1e-6) return false; d0.normalize();
+  if(!camera || !verts.length || _camHeld) return false;   // пользователь в эту минуту сам вращает вид — доворот боролся бы с мышью (разбор 5.05)
+  const d0=camera.position.clone(); if(d0.length()<1e-6) return false; d0.normalize();
   const d1=unEdgeDir(verts, d0, VIEW.minY); if(!d1) return false; _camTurn={a:d0, b:d1, t:0}; return true;
 }
 function camTurnStep(dt){   // шаг доворота: направление камеры идёт по дуге от a к b с плавным разгоном и торможением; расстояние не трогается (его ведёт camFollow)
@@ -7855,8 +7858,9 @@ function frameDt(ts){ const now=(ts>0? ts : performance.now()), dt=(_camTs>0? (n
 function camFollow(dt){   // раз в кадр: радиус вида плавно идёт за радиусом узла, камера — умножением расстояния (поворот и зум пользователя целы); dt — секунд с прошлого кадра
   if(!verts.length || !(_viewR>0) || !camera || !(dt>0)) return;
   const R=viewRadius(), live=running || !!_stir || !!_par;
-  if(_viewLive && !live) camUnedge();                // счёт только что кончился: готовая форма не должна стоять ребром к зрителю
-  _viewLive=live; if(_camTurn){ if(live) _camTurn=null; else camTurnStep(Math.min(dt, 0.1)); }   // новый счёт отменяет доворот
+  if(_viewLive && !live){ if(!_viewStop && !_camTurn) camUnedge(); _viewStop=false; }   // счёт только что кончился сам: готовая форма не должна стоять ребром к зрителю (после Stop — не трогается: пользователь остановил счёт сам и смотрит, как хочет)
+  if(!_viewLive && live) _camTurn=null;              // новый счёт отменяет доворот (а доворот, начатый показом попытки посреди параллельной серии, идёт дальше)
+  _viewLive=live; if(_camTurn) camTurnStep(Math.min(dt, 0.1));
   if(dt>(live? 0.1 : 1)) dt=live? 0.1 : 1;   // в счёте кадр длиннее 0.1 с (возврат из скрытой вкладки) — без прыжка; в покое прыгать нечему: доводка по настоящему времени и при 3–5 кадрах/с (разбор 5.04-exp: при потолке 0.1 с она тянулась секундами)
   if(R>_viewT || !live){ _viewT=R; _viewRel=false; }                                                // вырос — цель сразу; в покое — точно по узлу
   else{ if(_viewLastR>0 && R<VIEW.jump*_viewLastR){ _viewT=Math.min(_viewT, R/VIEW.fill); _viewRel=false; }   // форму подменили меньшей (новая попытка серии, другой снимок): кадр к ней — сразу целью, дальше обычное сглаживание 0.25 с (разбор 5.04-exp: при ленивом спаде узел секунды висел мелким)
@@ -8212,6 +8216,7 @@ function _workerSource(){
         raw=m.diagram.raw.map(p=>({x:p.x,y:p.y})); closedCurve=false; drawing=false; finishCurve(true);
         for(const w of m.diagram.crossings){ let bi=-1, bd=1e9; crossings.forEach((c,i)=>{ const dd=Math.hypot(c.x-w.x,c.y-w.y); if(dd<bd){ bd=dd; bi=i; } }); if(bi>=0 && bd<25) crossings[bi].over=w.over; }
         updateKnotType(); buildKnot3D();
+        if(m.diagram.len0>0) _liftLen0=m.diagram.len0;   // 5.05-exp (разбор): длина нити — та, что показана в главном потоке (свой базовый лифт воркера другой длины: у пресета главный поток показывает затравку, у диаграммы под 200 пересечений воркер сглаживает кривую чуть иначе)
         thickCoef=m.thick; updateGeomUnits();   // 4.39-exp (ревью в браузере): finishCurve(true) зовёт autoThick() и подменял толщину из сообщения автоматической — пряди раздвигались не под ту нить, что нарисована (в rod Thick — единственная настройка)
       } else {
         _setVertsFrom(_vertsFromFlat(m.lift)); recenter(); _liftFromDiagram=false; _fromLift=true;   // без сплайна: лифт уже с равными рёбрами, а сплайн не сертифицирован
@@ -8255,7 +8260,7 @@ function parStart(kind){
   const carry=_msCarry; _msCarry=null;
   const K=carry? Math.max(1, MULTI_START-1) : MULTI_START, W=Math.max(1, Math.min(K, (navigator.hardwareConcurrency||4)-1, 16));   // все попытки параллельно, если хватает ядер (до 16)
   const payload = kind==='diagram'
-    ? {diagram:{raw:raw.map(p=>({x:p.x,y:p.y})), crossings:crossings.map(c=>({x:c.x,y:c.y,over:c.over}))}}
+    ? {diagram:{raw:raw.map(p=>({x:p.x,y:p.y})), crossings:crossings.map(c=>({x:c.x,y:c.y,over:c.over})), len0:(PHYS_ENGINE==='rod'? _liftLen0 : 0)}}
     : {lift:(()=>{ const f=new Float32Array(N*3); for(let i=0;i<N;i++){ f[3*i]=verts[i].x; f[3*i+1]=verts[i].y; f[3*i+2]=verts[i].z; } return f; })()};
   if(!carry) msWinsClear();
   _msOffset=carry?1:0; _msEnergies=(carry? [carry.E] : []).concat(new Array(K).fill(undefined)); _msThick=carry? [thickOf(carry)] : []; _msKey=carry? [(carry.key!==undefined? carry.key : constsKey())] : []; _msBad=[]; _msBest=carry? {E:carry.E, verts:carry.verts, msg:carry.note, round:-1, thick:thickOf(carry), key:carry.key, why:carry.why||''} : null;
@@ -8636,6 +8641,7 @@ function pillIdle(){ const p=document.getElementById('statusPill'); if(p && p.cl
    ЧАСТЬ E — UI-СВЯЗКА
    ========================================================================== */
 document.getElementById('play').onclick=()=>{
+  _viewStop=!!(running || _par || _stir);   // 5.05-exp: нажатие посреди счёта — Stop: вид на таком конце счёта не доворачивается
   if(!running && !_par && !_stir && pendingCount()>0){ const k=pendingCount(); setStatus('choose over or under at '+k+' white circle'+(k===1?'':'s')+' first: click each one'); updatePlayGate(); return; }   // 3.9: без выбранных проходов физика не запускается
   if(_physChgT){ if(running || _par || _stir) physSettingsChanged(); else physChgCancel(); }   // отложенную смену ползунков применить до паузы, а не выбросить
   if(_hern||_sw||_bub){ stirAbort(); return; }   // 4.22-exp: пауза во время S — грыжа снимается, узел остаётся как есть (ветка стоит до `if(_stir) return`, иначе недостижима — ревью 4.21)
