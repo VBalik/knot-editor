@@ -137,7 +137,7 @@ input[type=checkbox]:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(62,224
    moves. The full one-line text stays in #status, out of sight: the stand, the smoke test and the telemetry read it */
 .statuspill .stBody{display:flex;flex-direction:column;gap:2px;min-width:0}
 .statuspill .stText{line-height:16px;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
-.statuspill .stNums{display:flex;flex-wrap:wrap;gap:0 14px;white-space:pre;
+.statuspill .stNums{display:flex;flex-wrap:wrap;gap:0 12px;white-space:pre;
   font:500 11.5px/16px ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono","DejaVu Sans Mono",monospace;font-variant-numeric:tabular-nums}
 .statuspill .stNums[hidden]{display:none}
 .statuspill .stNums .c{display:inline-flex;gap:.7ch}
@@ -271,6 +271,9 @@ button.ghost:hover{background:rgba(255,255,255,.06);color:var(--txt);border-colo
 button:disabled{opacity:.4;cursor:not-allowed;filter:saturate(.5);box-shadow:none;animation:none}
 button[hidden]{display:none}   /* 4.35-exp: display:inline-flex у button перебивал атрибут hidden — Stir 1/2 оставались видимыми (серыми) во время P */
 button:disabled:hover{background:rgba(255,255,255,.05);border-color:var(--edge)}
+button.go:disabled,button.go.stir:disabled{box-shadow:none}   /* погашенная кнопка не светится (тень из button.go / button.go.stir перебивала общее правило button:disabled) */
+button.go:disabled:hover{background:linear-gradient(180deg,#63f2a5,#1fbd67);border-color:rgba(74,222,128,.7);filter:saturate(.5);box-shadow:none}   /* 5.03-exp: погашенная зелёная / синяя кнопка под курсором выглядит так же, как без него (общее правило выше снимало заливку, а :hover кнопки возвращал свечение — подпись почти не читалась; с 5.03 кнопки Stir не прячутся, а гаснут, и это стало видно) */
+button.go.stir:disabled:hover{background:linear-gradient(180deg,#6cc4ff,#2186f0);border-color:rgba(80,170,255,.75);filter:saturate(.5);box-shadow:none}
 
 /* ---- sliders & colour: glowing thumbs on a teal→violet track ---- */
 input[type=range]{-webkit-appearance:none;appearance:none;height:4px;border-radius:3px;
@@ -529,7 +532,7 @@ drawCv.addEventListener('pointerdown',e=>{
   if(closedCurve){ const p=P(e);
     if(crossAt(p)){ tryToggleCrossing(p); return; }   // кольцо пересечения — переключаем проход, как раньше (4.12: радиус — crossHitR, ближайшее кольцо)
     const g=_kdNear(p);
-    if(g.i>=0 && g.d<=_kdGrabR()){ if(_stir||_hern||_sw||_bub){ if(_spRound>0) _spRound--; _stirNoAuto=true; stirCancel(); if(running) stopPhysics(''); setStatus('S cancelled · Physics runs P from this shape'); stirButtons(true); } else if(running) stopPhysics('');   // 5.02-exp: как Stop — отменённый раунд не считается и сам не повторяется (раньше после такой отмены автоповтор стартовал со Stir 1, которого никто не нажимал); и первый кадр раунда (_stir без _sw) снимается тоже   // взяли верёвочку: 2D меняется, значит прежний прогон физики недействителен; 4.22-exp: грыжа (S) снимается, иначе S зависала бы без физики
+    if(g.i>=0 && g.d<=_kdGrabR()){ if(_stir||_hern||_sw||_bub) stirAbort(); else if(running) stopPhysics('');   // 5.02-exp: как Stop — отменённый раунд не считается и сам не повторяется (раньше после такой отмены автоповтор стартовал со Stir 1, которого никто не нажимал); и первый кадр раунда (_stir без _sw) снимается тоже   // взяли верёвочку: 2D меняется, значит прежний прогон физики недействителен; 4.22-exp: грыжа (S) снимается, иначе S зависала бы без физики
       _kdStart(p, g.i); drawCv.style.cursor='grabbing';
       try{ drawCv.setPointerCapture(e.pointerId); }catch(_){} }
     return; }
@@ -4624,10 +4627,11 @@ let ROD_CAP_MIN=50000, ROD_CAP_PER_N=60;   // страховка: попытка
    встала»); это не 'equilibrium' — строгий покой остаётся только за ядром; причина идёт в телеметрию и видна стенду, пометки в
    статусе нет. Одной формы мало (это проверено): у узлов в 150–200 пересечений нить стоит 100–300 шагов на плато, а затем петля
    срывается и Ê падает на проценты — там невязка от 4 до 265 допусков, и сторож молчит. Часов в правиле нет: исход не зависит от
-   скорости машины. Цена: Ê может остаться выше строгой — на переписях не больше 0.002 % и 3 % радиуса формы у всех узлов, кроме
-   «пологой долины» узла Хакена (три прогона из 393: нить доползла бы ещё 16–18 % радиуса при Ê −0.6…−0.7 %; ядро и само считает
-   такую форму покоем — повторная Physics на ней кончается за один шаг). Набухание, раунд Stir и заклиненную нить сторож не
-   трогает. На стенде он выключен (флаг __noWallGate из harness.js: траектории и эталоны прежние); включить и сменить пороги —
+   скорости машины. Цена: Ê может остаться выше строгой — на переписях не больше 0.005 % и 3 % радиуса формы у всех узлов, кроме
+   «пологой долины» узла Хакена (три прогона из 393: нить доползла бы ещё 16–18 % радиуса при Ê −0.6…−0.7 %; невязка там в
+   допуске, и ядро само принимает такую форму за покой: повторная Physics на ней кончается за один шаг, досчитать долину ею
+   нельзя — это свойство ядра, оно было и в 5.02 после Stop / Resume посреди долины). Набухание, раунд Stir и заклиненную нить
+   сторож не трогает. На стенде он выключен (флаг __noWallGate из harness.js: траектории и эталоны прежние); включить и сменить пороги —
    window.__calmCfg ---- */
 const CALM={on:true, win:150, every:10, x:0.03, kkt:1.5};
 if(typeof window!=='undefined' && window.__noWallGate) CALM.on=false;   // стенд: только ядро (как у сторожа по времени прежней физики)
@@ -6018,7 +6022,7 @@ const SWAVE={M:10000, width:(PHYS_ENGINE==='rod'? 0.02 : 0.01), waves:1, dir:'sa
 // отсеиваются по сумме модулей разностей координат (|Δx|+|Δy|+|Δz| > √3·R ⇒ дальше R — без точного расстояния), список пар строится раз в
 // несколько шагов. laps — до скольких обходов волны за раунд для узла с det 1 (возможно тривиального); у остальных — один обход. Выход раньше конца
 // обхода: Ê под силой упала ниже max(exitE, exitFrac·Ê до Stir) — узел развязался или почти развязался, дальше его доводит P.
-const SREP={amp:100, core:4, a0:8, rc:8, rcRg:0.3, laps:6, exitE:2.5, exitFrac:0.12, shadow:true, auto:true, rounds:3, same:1e-3, sameX:0.005};   // shadow (5.02-exp): раунд кончается и тогда, когда проекция нити на плоскость не имеет самопересечений (shadowFree)   // laps: в опытах узел Хакена распутывался за 1.7–8 обходов (обвал числа пересечений наступает внезапно, до него оно растёт), поэтому раунд — до 6 обходов; auto, rounds — узлу с det 1, который после раунда S→P ещё не окружность, следующий раунд запускается сам (не больше rounds раундов подряд; выигрыша от раунда не требуется: приёмка 4.40-exp — раунд без выигрыша, за ним удачный)
+const SREP={amp:100, core:4, a0:8, rc:8, rcRg:0.3, laps:6, exitE:2.5, exitFrac:0.12, shadow:true, auto:true, rounds:3, same:1e-3, sameX:0.008};   // shadow (5.02-exp): раунд кончается и тогда, когда проекция нити на плоскость не имеет самопересечений (shadowFree)   // laps: в опытах узел Хакена распутывался за 1.7–8 обходов (обвал числа пересечений наступает внезапно, до него оно растёт), поэтому раунд — до 6 обходов; auto, rounds — узлу с det 1, который после раунда S→P ещё не окружность, следующий раунд запускается сам (не больше rounds раундов подряд; выигрыша от раунда не требуется: приёмка 4.40-exp — раунд без выигрыша, за ним удачный)
 let _stirRun=0, _stirAuto=false;   // 5.02-exp: раундов подряд от последнего нажатия Stir (1 — нажатый, дальше автоповторы) и признак «этот старт — автоповтор»
 let _stirE0=NaN, _lastTryE=NaN;   // Ê покоя перед раундом S (5.03-exp: NaN — раунд начат не из покоя) и Ê последней законченной попытки P — по ним видно, что раунд ничего не изменил (stirSame)
 let _stirSig0=null, _lastTrySig=null;   // подписи тех же двух форм (shapeSig)
@@ -6207,8 +6211,10 @@ function stirSetLive(mask){   // набор методов меняется во
   _rpAcc=Infinity; _rpRc=0;   // у другого набора другие радиусы действия вершин — список пар заново
   swApply(); if(_stir) setStatus(stirStatus());
 }
-function stirKeepBest(){ if(PHYS_ENGINE==='rod' && _msCarry){ _fromLift=true; _liftFromDiagram=false; } }   // 5.03-exp: раунд отменён — лучшая попытка (её перенёс stirStart) остаётся в зачёте следующей Physics, как после законченного раунда: раньше перенос терялся, и после раунда, начатого поверх идущей серии и тут же отменённого, пропадал весь итог серии (разбор 5.03)
-function stirAbort(){ if(_spRound>0) _spRound--; _stirNoAuto=true; stirCancel(); stirKeepBest(); stopPhysics(''); setStatus('S cancelled · Physics runs P from this shape'); stirButtons(true); }   // раунд снят без следа: не считается и сам не повторяется (Stop посреди раунда, пустой раунд)
+function stirKeepBest(){ if(!(PHYS_ENGINE==='rod' && _msCarry)) return;
+  const c=_msCarry.verts; if(c && c.length===N){ const tol=1e-6*L0; let same=true; for(let i=0;i<N && same;i++) if(c[i].distanceTo(verts[i])>tol) same=false; if(same) return; }   // форма не сдвинулась (раунд отменён, не сделав шага): нить и есть перенесённая лучшая попытка — переноса не нужно, иначе следующая Physics записала бы её второй раз («Min: 8.53 (1: 8.53, 2: 8.53)» и два одинаковых окна)
+  _fromLift=true; _liftFromDiagram=false; }   // 5.03-exp: раунд отменён — лучшая попытка (её перенёс stirStart) остаётся в зачёте следующей Physics, как после законченного раунда: раньше перенос терялся, и после раунда, начатого поверх идущей серии и тут же отменённого, пропадал весь итог серии (разбор 5.03)
+function stirAbort(){ if(_spRound>0) _spRound--; _stirNoAuto=true; stirCancel(); stirKeepBest(); stopPhysics(''); setStatus('S cancelled · Physics runs P from this shape'); stirButtons(true); }   // одна отмена на все случаи: Stop посреди раунда и в его первом кадре, отпускание последней кнопки до первого шага, верёвочка в 2D (до 5.03 у каждой ветки была своя копия, и правки доходили не до всех)   // раунд снят без следа: не считается и сам не повторяется (Stop посреди раунда, пустой раунд)
 function stirClick(k){   // нажатие кнопки Stir k (k = 1, 2, 3)
   if(PHYS_ENGINE!=='rod'){ if(k!==1 || running || _par || _stir || !verts.length) return; if(_physChgT) physChgCancel(); STIR_MODE='swave'; stirButtons(false); stirStart(); return; }   // прежняя физика (стенд): одна кнопка, как раньше
   if(_stir){ if(_sw || _stir.mode==='remap?') stirSetLive(_stirSet^(1<<(k-1))); return; }   // идёт раунд (или его первый кадр) — метод включается / выключается
@@ -8402,21 +8408,21 @@ function stopPhysics(msg){
    Разбор — по сегментам полного текста (разделитель « · »): так второй вид не может разойтись с первым ---- */
 function stTip(k){ return ({ pct:'Progress of the whole run (an estimate)',
   E:'E — standard knot energy: L·∫κ²ds / 4π² (length × integral of squared curvature). 1 for a circle, above 4 for any true knot (Fáry–Milnor), independent of size, vertex count and sliders',
-  min:'The lowest E among the finished tries', mo:'The largest displacement of a vertex in one step, in edge lengths',
+  min:'The lowest E among the finished tries', mo:'Motion: the largest displacement of a vertex in one step, in edge lengths (edge/step)',
   lap:'Lap of the Stir round / laps planned', ph:'Phase of the try: the thread swells to its thickness, then straightens until it rests',
-  tr:'Finished tries / all tries', rn:'Tries running now' })[k]||''; }   // функция, а не const: setStatus зовут и до этой строки скрипта
+  tr:'Finished tries / all tries', rn:'Tries running now (in parallel)' })[k]||''; }   // функция, а не const: setStatus зовут и до этой строки скрипта
 function statusParts(t){   // полный текст → {text, cells:[{k, l, v, w, u}]}: k — вид ячейки, l — подпись, v — значение, w — ширина значения в знаках, u — единица
   const segs=String(t).split(' · '), text=[], notes=[], cells=[]; let ph=null, m;
-  const num=x=>(/e\+/.test(x) && isFinite(+x))? String(Math.round(+x)) : x;   // «1.23e+3» (так пишет toPrecision) → «1230»: в ячейке короче и читается сразу
+  const num=x=>{ if(!(/e\+/.test(x) && isFinite(+x))) return x; const v=+x; if(v<99999.5) return String(Math.round(v)); const e=Math.floor(Math.log10(v)); return (v/Math.pow(10, e)).toFixed(1)+'e'+e; };   // «1.23e+3» (так пишет toPrecision) → «1230»: в ячейке короче и читается сразу; от ста тысяч (Ê лифта у узлов в 300 пересечений) — «2.6e5»: те же пять знаков, ячейка не растёт и соседей не сдвигает
   for(const s of segs){
     if((m=/^(\d+)%$/.exec(s))) cells.push({k:'pct', l:'', v:m[1]+'%', w:4});
     else if((m=/^swelling (\d+)%$/.exec(s))) ph={k:'ph', l:'swelling', v:m[1]+'%', w:5};
     else if((m=/^straightening, step (\d+)$/.exec(s))) ph={k:'ph', l:'straightening, step', v:m[1], w:5};
     else if((m=/^E (\S+)$/.exec(s))) cells.push({k:'E', l:'E', v:num(m[1]), w:5});
     else if((m=/^min (\S+)$/.exec(s))) cells.push({k:'min', l:'min', v:num(m[1]), w:5});
-    else if((m=/^motion (\S+) edge\/step$/.exec(s))) cells.push({k:'mo', l:'motion', v:m[1], w:6, u:'edge/step'});
-    else if((m=/^lap (\d+\/\d+)$/.exec(s))) cells.push({k:'lap', l:'lap', v:m[1], w:5});
-    else if((m=/^tries (\d+\/\d+) done, (\d+) running$/.exec(s))){ cells.push({k:'tr', l:'tries done', v:m[1], w:5}); cells.push({k:'rn', l:'running', v:m[2], w:2}); }
+    else if((m=/^motion (\S+) edge\/step$/.exec(s))) cells.push({k:'mo', l:'motion', v:m[1], w:6});   // единица (рёбер за шаг) — в подсказке ячейки: с ней строка чисел параллельной серии не помещалась в одну строку при окне уже 1500 px, и плашка меняла высоту (разбор 5.03)
+    else if((m=/^lap (\d+)\/(\d+)$/.exec(s))) cells.push({k:'lap', l:'lap', v:m[1]+'/'+m[2], w:Math.max(5, 2*m[2].length+1)});   // ширина — по числу запланированных обходов («100/200» — семь знаков)
+    else if((m=/^tries (\d+\/\d+) done, (\d+) running$/.exec(s))){ cells.push({k:'tr', l:'tries', v:m[1], w:5}); cells.push({k:'rn', l:'run', v:m[2], w:2}); }
     else if(/^(S(:| done:) |Stir changed nothing$|it was untangled already$)/.test(s)) notes.push(s);   // длинная пометка о прошедшем раунде S — в конец строки слов: короткое «stopped» не должно оказаться за ней на второй строке
     else text.push(s); }
   if(ph) cells.push(ph);
@@ -8448,10 +8454,10 @@ function pillIdle(){ const p=document.getElementById('statusPill'); if(p && p.cl
 document.getElementById('play').onclick=()=>{
   if(!running && !_par && !_stir && pendingCount()>0){ const k=pendingCount(); setStatus('choose over or under at '+k+' white circle'+(k===1?'':'s')+' first: click each one'); updatePlayGate(); return; }   // 3.9: без выбранных проходов физика не запускается
   if(_physChgT){ if(running || _par || _stir) physSettingsChanged(); else physChgCancel(); }   // отложенную смену ползунков применить до паузы, а не выбросить
-  if(_hern||_sw||_bub){ if(_spRound>0) _spRound--; _stirNoAuto=true; stirCancel(); stirKeepBest(); stopPhysics(''); setStatus('S cancelled · Physics runs P from this shape'); stirButtons(true); return; }   // 4.22-exp: пауза во время S — грыжа снимается, узел остаётся как есть (ветка стоит до `if(_stir) return`, иначе недостижима — ревью 4.21)
-  if(_stir && _stir.mode==='remap?' && PHYS_ENGINE==='rod'){ if(_spRound>0) _spRound--; _stirNoAuto=true; stirCancel(); stirKeepBest(); stopPhysics(''); setStatus('S cancelled · Physics runs P from this shape'); stirButtons(true); return; }   // 4.41-exp: Stop в первый кадр после нажатия Stir (волна ещё не создана) — раньше это нажатие терялось
+  if(_hern||_sw||_bub){ stirAbort(); return; }   // 4.22-exp: пауза во время S — грыжа снимается, узел остаётся как есть (ветка стоит до `if(_stir) return`, иначе недостижима — ревью 4.21)
+  if(_stir && _stir.mode==='remap?' && PHYS_ENGINE==='rod'){ stirAbort(); return; }   // 4.41-exp: Stop в первый кадр после нажатия Stir (волна ещё не создана) — раньше это нажатие терялось
   if(_stir) return;
-  if(_par){ parCancel(false); return; }
+  if(_par){ parCancel(false); stirButtons(!!_msBest); return; }   // 5.03-exp: пауза параллельной серии — счёт остановлен, в главном виде лучшая из законченных попыток: кнопки Stir доступны, как после Stop одной нити (без законченной попытки на экране нетронутый лифт диаграммы — кнопки погашены)
   if(running){ _msPaused=((_msK>1 || _msOffset>0) && !!_msLift); stopPhysics(''); setStatus(runStatus()+' · stopped'); const b=document.getElementById('play'); if(b) b.textContent='Resume'; stirButtons(true); }   // 4.33-exp: Stop → Resume + кнопки Stir 1 / Stir 2
   else if(_msPaused && !_fromLift && _msLift && _msLift.length===N){   // продолжить прерванную серию попыток
     _msContinue=true; _msResume=true; startPhysics(); _msContinue=false; _msResume=false; _msPaused=false; }
@@ -8466,6 +8472,7 @@ function loadSettings(){ try{ const o=JSON.parse(localStorage.getItem(SETTINGS_K
 for(const id in STIRDBG){ const el=document.getElementById(id), q=STIRDBG[id]; if(!el) continue;
   el.min=String(q.base!==undefined? q.base : q.min); el.max=String(q.max); el.step=q.int? '1' : (q.step? String(q.step) : 'any'); el.value=String(STIRCFG[id]); if(q.wide && el.classList) el.classList.add('wide');   // пределы значения держит stirCfgFix; атрибуты min/step — для стрелок браузера
   if(!q.int && el.addEventListener) el.addEventListener('keydown', e=>{ if(e && e.key===',' && !e.ctrlKey && !e.metaKey){ if(e.preventDefault) e.preventDefault(); try{ document.execCommand('insertText', false, '.'); }catch(err){} } });   // 5.03-exp: запятая вместо точки — браузер её молча отбрасывал, и «0,05» превращалось в 5 (в 100 раз больше, до предела); теперь запятая вводит точку
+  if(!q.int && el.addEventListener) el.addEventListener('paste', e=>{ let t=''; try{ t=String(((e && e.clipboardData) || window.clipboardData).getData('text')||''); }catch(err){} if(t.indexOf(',')>=0){ if(e.preventDefault) e.preventDefault(); try{ document.execCommand('insertText', false, t.trim().replace(/,/g, '.')); }catch(err){} } });   // то же при вставке из буфера: «0,05» вставлялось как «005» (разбор 5.03)
   el.title=q.tip+' · '+q.min+'–'+q.max+', default '+q.d; if(el.parentElement) el.parentElement.title=el.title;   // подсказка — и на букве-подписи
   el.oninput=()=>{ stirCfgApply({[id]:el.value}); };   // набор с клавиатуры: значение принимается сразу, текст поля не трогаем (иначе мешали бы набирать); пустое или нечисловое — прежнее значение
   el.onchange=()=>{ stirCfgApply({[id]:el.value}); el.value=String(STIRCFG[id]); }; }   // ввод закончен: в поле — принятое значение (в пределах, счётчик — целый)

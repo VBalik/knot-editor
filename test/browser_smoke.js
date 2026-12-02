@@ -46,19 +46,24 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     const strip=await page.evaluate(()=>{ const s=document.getElementById('stirDbg'), r=s.getBoundingClientRect(); return {text:s.textContent.replace(/\s+/g,' ').trim().slice(0,80), h:Math.round(r.height), w:Math.round(r.width), title:(s.title||'').slice(0,50)}; });
     out.steps.load={tag:await page.evaluate(()=>window.__buildTag), buttons:b0, fields, strip, cfg:await page.evaluate(()=>window.__stirCfg())};
     C.loadButtonsDisabled=vis(b0)==='000' && b0.every(q=>q.shown && !q.hidden && q.disabled) && lit(b0)==='000' && b0.map(q=>q.text).join('|')==='Stir 1|Stir 2|Stir 3';
+    // --- 5.03-exp (разбор): погашенная кнопка под курсором выглядит так же, как без него (раньше пропадала заливка и появлялось свечение — подпись почти не читалась)
+    { const look=()=>page.evaluate(()=>{ const b=document.getElementById('stir1'), c=getComputedStyle(b); return {bg:c.backgroundImage, filter:c.filter, border:c.borderTopColor, shadow:c.boxShadow, hover:b.matches(':hover'), disabled:b.disabled}; });
+      await page.mouse.move(5, 5); await sleep(350); const dim0=await look(); const r=await page.evaluate(()=>{ const q=document.getElementById('stir1').getBoundingClientRect(); return {x:q.left+q.width/2, y:q.top+q.height/2}; });
+      await page.mouse.move(r.x, r.y); await sleep(350); const dim1=await look(); await page.mouse.move(5, 5); await sleep(100);
+      out.steps.disabledHover={idle:dim0, hover:dim1}; C.disabledHoverSame=dim0.disabled && !dim0.hover && dim1.hover && /gradient/.test(dim0.bg) && dim0.bg===dim1.bg && dim0.filter===dim1.filter && dim0.border===dim1.border && dim0.shadow===dim1.shadow; }
     C.debugFields=fields.every(f=>!f.missing && f.type==='number' && f.vis && f.title.length>10) && fields.map(f=>f.value).join(',')==='4,10,0,0.05,0.25,1,40,3,10000,0.04,0.1,0,6' && /Stir debug/.test(strip.text) && /temporary/i.test(strip.text) && /Temporary/.test(strip.title);
     // --- трилистник → Physics → финал
     await setField('msN', 2); const built=await page.evaluate(()=>{ const b=document.querySelector('button.ex[data-knot="trefoil"]'); b.click(); return {crossings:crossings.length, det:knotDet, N, status:document.getElementById('status').textContent}; });   // пресеты в этой сборке скрыты стилем (display:none) — нажатие через DOM, как в прежних проверках
     out.steps.built=built; await sleep(300); const bBuilt=await btns(); await page.click('#play');
     // 5.03-exp: строка статуса в две части — слова сверху, числа снизу в ячейках постоянной ширины: пока состав ячеек тот же, их левые края и правые края значений не двигаются
     const stat={sigs:{}, n:0}; let bRun=null;
-    for(let q=0;q<60;q++){ const v=await page.evaluate(()=>{ const nums=document.getElementById('stNums'), full=document.getElementById('status'), fr=full.getBoundingClientRect();
+    for(let q=0;q<240;q++){ const v=await page.evaluate(()=>{ const nums=document.getElementById('stNums'), full=document.getElementById('status'), fr=full.getBoundingClientRect();   // опрос каждые 15 мс: на быстрой машине вся попытка трилистника — доли секунды
         return {running, full:full.textContent, fullW:fr.width, text:document.getElementById('stText').textContent, hidden:nums.hidden, cells:[...nums.querySelectorAll('.c')].map(c=>{ const r=c.getBoundingClientRect(), w=c.querySelector('.v').getBoundingClientRect(); return {l:(c.querySelector('.l')||{}).textContent||'', v:c.querySelector('.v').textContent, x:r.left, vr:w.right}; })}; });
       if(v.running && v.cells.length){ if(!bRun) bRun=await btns(); const sig=v.cells.map(c=>c.l).join('|'), g=stat.sigs[sig]||(stat.sigs[sig]={n:0, x:v.cells.map(c=>[c.x,c.x]), vr:v.cells.map(c=>[c.vr,c.vr]), vals:new Set(), sample:v});
         g.n++; v.cells.forEach((c,i)=>{ g.x[i][0]=Math.min(g.x[i][0],c.x); g.x[i][1]=Math.max(g.x[i][1],c.x); g.vr[i][0]=Math.min(g.vr[i][0],c.vr); g.vr[i][1]=Math.max(g.vr[i][1],c.vr); }); g.vals.add(v.cells.map(c=>c.v).join(' ')); stat.n++; }
-      if(!v.running && /^P done/.test(v.full)) break; await sleep(60); }
+      if(!v.running && /^P done/.test(v.full)) break; await sleep(15); }
     const sg=Object.values(stat.sigs); out.steps.statusView={samples:stat.n, groups:sg.map(g=>({n:g.n, distinct:g.vals.size, labels:g.sample.cells.map(c=>c.l), text:g.sample.text, full:g.sample.full, drift:Math.max(...g.x.map(a=>a[1]-a[0]), ...g.vr.map(a=>a[1]-a[0]))}))};
-    C.statusTwoParts=stat.n>=5 && sg.length>=1 && sg.every(g=>g.sample.fullW<=2 && /^P \(Physics\)/.test(g.sample.text) && !/\d%|step \d|E \d/.test(g.sample.text) && g.sample.cells.some(c=>c.l==='E') && g.sample.cells.some(c=>c.l==='motion') && Math.max(...g.x.map(a=>a[1]-a[0]), ...g.vr.map(a=>a[1]-a[0]))<0.05) && sg.some(g=>g.vals.size>=3);
+    C.statusTwoParts=stat.n>=3 && sg.length>=1 && sg.every(g=>g.sample.fullW<=2 && /^P \(Physics\)/.test(g.sample.text) && !/\d%|step \d|E \d/.test(g.sample.text) && g.sample.cells.some(c=>c.l==='E') && g.sample.cells.some(c=>c.l==='motion') && Math.max(...g.x.map(a=>a[1]-a[0]), ...g.vr.map(a=>a[1]-a[0]))<0.05) && sg.some(g=>g.vals.size>=2);   // числа менялись (не меньше двух разных наборов значений при одном составе ячеек), а ячейки стояли
     const p1=await waitStatus(/^P done/, 180000); const b1=await btns(); out.steps.physics={ms:p1.ms, status:p1.s.slice(0,120), buttons:b1};
     const endView=await page.evaluate(()=>({text:document.getElementById('stText').textContent, hidden:document.getElementById('stNums').hidden, full:document.getElementById('status').textContent}));
     C.statusAtRest=p1.ok && endView.hidden && endView.text===endView.full && /^P done/.test(endView.text);
@@ -99,8 +104,13 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     out.steps.release={after:afterRel, status:pEnd.s, ms:pEnd.ms, buttons:b4};
     C.releaseEndsRound=!afterRel.stir && !afterRel.sw && !afterRel.ext && !afterRel.mul && afterRel.noAuto && afterRel.lit.length===0 && pEnd.ok && /\(Stir 2\+3\) released \(\d+ steps\)/.test(pEnd.s) && lit(b4)==='000' && vis(b4)==='111';
     // --- раунд до собственного конца (быстрые волны: обход за N/2 шагов), затем P; автоповтора у трилистника нет
-    await setField('s3v', 2); await page.click('#stir3'); const sN=await waitStatus(/^S \(Stir 3: /, 20000); const bN=await btns(); const pN=await waitStatus(/^P done \(round 2 after S\)/, 120000); const bN2=await btns();
-    out.steps.natural={start:sN.s, lit:lit(bN), end:pN.s, ms:pN.ms, buttons:bN2}; C.naturalEnd=sN.ok && lit(bN)==='001' && pN.ok && /S: stiff waves ×3 \(Stir 3\) done \(\d+ steps\)/.test(pN.s) && lit(bN2)==='000' && vis(bN2)==='111';
+    await setField('s3v', 2);
+    // статус раунда и вид кнопок снимаются одним опросом внутри страницы (каждые 4 мс): на быстрой машине весь раунд — 131 шаг — короче, чем два обращения теста к странице подряд
+    const capN=page.evaluate(()=>new Promise(res=>{ const t0=performance.now(); (function poll(){ const st=document.getElementById('status').textContent;
+      if(/^S \(Stir 3: /.test(st)){ res({ok:true, s:st, lit:['stir1','stir2','stir3'].map(id=>{ const b=document.getElementById(id); return (b.classList.contains('on') && b.getAttribute('aria-pressed')==='true')? 1 : 0; }).join('')}); return; }
+      if(performance.now()-t0>20000){ res({ok:false, s:st, lit:''}); return; } setTimeout(poll, 4); })(); }));
+    await page.click('#stir3'); const sN=await capN; const bN=sN.lit; const pN=await waitStatus(/^P done \(round 2 after S\)/, 120000); const bN2=await btns();
+    out.steps.natural={start:sN.s, lit:bN, end:pN.s, ms:pN.ms, buttons:bN2}; C.naturalEnd=sN.ok && bN==='001' && pN.ok && /S: stiff waves ×3 \(Stir 3\) done \(\d+ steps\)/.test(pN.s) && lit(bN2)==='000' && vis(bN2)==='111';
     // --- Stop посреди раунда — отмена
     await setField('s3v', 0.05); await page.click('#stir1'); await waitStatus(/^S \(Stir 1: stiff window ×10000 under self-repulsion\) · round 3/, 20000); await page.click('#stir3'); const sC=await waitStatus(/^S \(Stir 1\+3: /, 20000); const bC=await btns();
     await page.click('#play'); const sX=await status(); const bX=await btns(); const stX=await page.evaluate(()=>({stir:!!_stir, running, ext:!!_rodExt, mul:!!_rodMul, play:document.getElementById('play').textContent, round:_spRound}));
@@ -145,7 +155,11 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     await page.fill('#s2w', ''); await page.type('#s2w', '0,07'); await page.press('#s2w', 'Enter'); const comma=await page.evaluate(()=>({cfg:window.__stirCfg().s2w, val:document.getElementById('s2w').value}));
     await page.focus('#s2w'); await page.press('#s2w', 'ArrowUp'); const arrow=await page.evaluate(()=>({cfg:window.__stirCfg().s2w, val:document.getElementById('s2w').value, step:document.getElementById('s2w').step}));
     await page.focus('#s3a'); await page.press('#s3a', 'ArrowUp'); const arrowM=await page.evaluate(()=>window.__stirCfg().s3a); await page.evaluate(()=>document.activeElement && document.activeElement.blur()); await setField('s3a', 10000); await setField('s2w', 0.05);
-    out.steps.fieldKeys={comma, arrow, arrowM}; C.commaAndArrows=comma.cfg===0.07 && comma.val==='0.07' && Math.abs(arrow.cfg-0.08)<1e-12 && arrow.step==='0.01' && arrowM===11000;
+    // вставка из буфера «0,05» — тоже 0.05 (разбор 5.03: вставлялось «005»)
+    await page.fill('#s2w', ''); await page.focus('#s2w'); const pasted=await page.evaluate(()=>{ const el=document.getElementById('s2w'), dt=new DataTransfer(); dt.setData('text/plain', '0,05'); const ev=new ClipboardEvent('paste', {clipboardData:dt, bubbles:true, cancelable:true}); const notPrevented=el.dispatchEvent(ev); return {prevented:!notPrevented, val:el.value}; });
+    await page.press('#s2w', 'Enter'); const paste=await page.evaluate(()=>({cfg:window.__stirCfg().s2w, val:document.getElementById('s2w').value}));
+    await setField('s2w', 0.05);
+    out.steps.fieldKeys={comma, arrow, arrowM, pasted, paste}; C.commaAndArrows=comma.cfg===0.07 && comma.val==='0.07' && Math.abs(arrow.cfg-0.08)<1e-12 && arrow.step==='0.01' && arrowM===11000 && pasted.prevented && paste.cfg===0.05 && paste.val==='0.05';
     // --- изменённое значение переживает перезагрузку
     await setField('s2n', 6); await setField('s3a', 2500); await setField('s2w', 7);   // 7 — вне пределов: поле и значение встают на 0.5
     const beforeReload=await page.evaluate(()=>({cfg:window.__stirCfg(), s2w:document.getElementById('s2w').value, ls:JSON.parse(localStorage.getItem('knotEditorSettings')||'{}')}));
@@ -161,7 +175,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
   const errs=log.console.filter(m=>m.type==='error'), teleFail=log.failed.filter(u=>/127\.0\.0\.1:8742\/save-telemetry/.test(u)).length, teleErr=errs.filter(m=>/Failed to load resource: net::ERR_CONNECTION_REFUSED/.test(m.text)).length;
   out.errors={console:errs.length, telemetryServerRefused:teleErr, failedTelemetryRequests:teleFail, other:errs.filter(m=>!/Failed to load resource: net::ERR_CONNECTION_REFUSED/.test(m.text)), otherFailed:log.failed.filter(u=>!/127\.0\.0\.1:8742\/save-telemetry/.test(u)), warnings:log.console.filter(m=>m.type==='warning').length};
   out.log=log; C.noErrors=!out.error && log.pageErrors.length===0 && log.dialogs.length===0 && out.errors.other.length===0 && out.errors.otherFailed.length===0 && teleErr<=teleFail;
-  out.ok=Object.values(C).length>=24 && Object.values(C).every(Boolean);
+  out.ok=Object.values(C).length>=25 && Object.values(C).every(Boolean);
   await browser.close();
   console.log(JSON.stringify(out));
 })().catch(e=>{ console.error('SMOKE ERROR', e && e.stack || e); process.exit(1); });

@@ -443,10 +443,20 @@
     G.B={p0:shortTangle(57, 40)}; seeded(58, ()=>{ H.el('stir3').onclick(); window.__knotStir(30); }); G.B.mid=snap(); _rod.step=function(){ throw new Error('boom'); }; window.__knotStir(1); G.B.after=snap(); G.B.p=afterP();
     G.D={p0:shortTangle(61, 40)}; seeded(62, ()=>{ H.el('stir2').onclick(); let k=0; while(_stir && k<100000){ window.__knotStir(1); k++; } }); runEnd(100000); G.D.r1={pending:!!window.__stirAutoPending, round:D().round, last:D().last, E:+normE().toFixed(3)};
     { const go=window.__stirAutoPending; window.__stirAutoPending=null; if(go){ seeded(63, ()=>go()); seeded(64, ()=>window.__knotStir(20)); G.D.mid=snap(); grabRope(); G.D.after=snap(); G.D.p=afterP(); } }
-    ROD_CAP_MIN=c0; ROD_CAP_PER_N=c1; if(_stir) H.play(); if(H.running()) H.play(); restore(); out.grab=G;
+    ROD_CAP_MIN=c0; ROD_CAP_PER_N=c1; if(_stir) H.play(); if(H.running()) H.play();
+    // 5.03-exp (второй круг разбора): отмена верёвочкой — та же, что кнопкой Stop: лучшая попытка законченной серии остаётся в зачёте следующей Physics, плашка не остаётся в виде «идёт счёт»; отмена раунда, не сделавшего ни шага, не плодит попытку-двойник
+    const ser=(sd)=>{ fresh(()=>rknot(14, 777), 3, 4); seeded(sd, ()=>{ H.play(); runEnd(400000); }); const e=_msEnergies.filter(x=>isFinite(x) && x>0); return {status:status().slice(0,70), best:+(_msBest? _msBest.E : NaN).toFixed(4), n:e.length}; };   // best — рекорд серии по правилам страницы («липкий»: при равных на экране числах остаётся прежний), он и переносится
+    const fin=()=>{ seeded(99, ()=>{ H.play(); runEnd(400000); }); const r={status:status().slice(0,80), energies:_msEnergies.map(x=>+x.toFixed(4)), shownE:+normE().toFixed(4), pending:!!window.__stirAutoPending}; window.__stirAutoPending=null; return r; };
+    G.E={ser:ser(65)}; seeded(66, ()=>{ H.el('stir2').onclick(); window.__knotStir(60); }); grabRope(); G.E.after=Object.assign(snap(), {pillRun:H.el('statusPill').classList.contains('run')}); G.E.end=fin();
+    G.F={ser:ser(67)}; window.__noWorkers=false; seeded(68, ()=>H.el('stir2').onclick()); G.F.first={mode:_stir&&_stir.mode, pillRun:H.el('statusPill').classList.contains('run')}; grabRope(); window.__noWorkers=true; G.F.after=Object.assign(snap(), {pillRun:H.el('statusPill').classList.contains('run')}); G.F.end=fin();   // первый кадр раунда (волна ещё не создана): форма не сдвинута — одна попытка, без двойника
+    G.G={ser:ser(69)}; seeded(70, ()=>H.el('stir2').onclick()); H.play(); G.G.after=snap(); G.G.end=fin();   // Stop сразу после нажатия (ни одного шага раунда) — то же
+    restore(); out.grab=G;
     checks.grab=G.A.p0.runDet===1 && G.A.p0.E>1.05 && G.A.mid.stir && G.A.mid.lit==='010' && G.A.mid.round===1 && G.A.same && !G.A.after.stir && !G.A.after.running && G.A.after.lit==='000' && G.A.after.noAuto===true && G.A.after.round===0 && !G.A.after.ext && G.A.after.play==='Physics' && /^S cancelled/.test(G.A.after.status) && !G.A.p.pending && /^P done · /.test(G.A.p.status) &&
       G.B.mid.stir && G.B.mid.lit==='001' && !G.B.after.stir && G.B.after.lit==='000' && G.B.after.noAuto===true && G.B.after.round===0 && /S stopped: physics engine error \(boom\)/.test(G.B.after.status) && !G.B.p.pending &&
-      G.D.r1.pending && G.D.r1.round===1 && eq(G.D.r1.last,[2]) && !!G.D.mid && G.D.mid.stir && G.D.mid.lit==='010' && G.D.mid.round===2 && G.D.after.noAuto===true && G.D.after.round===1 && !G.D.after.stir && !G.D.p.pending; }
+      G.D.r1.pending && G.D.r1.round===1 && eq(G.D.r1.last,[2]) && !!G.D.mid && G.D.mid.stir && G.D.mid.lit==='010' && G.D.mid.round===2 && G.D.after.noAuto===true && G.D.after.round===1 && !G.D.after.stir && !G.D.p.pending &&
+      G.E.ser.n===3 && /^S cancelled/.test(G.E.after.status) && !G.E.after.stir && !G.E.after.running && G.E.after.pillRun===false && /^P done · Min: /.test(G.E.end.status) && G.E.end.energies.length===2 && G.E.end.energies[0]===G.E.ser.best && G.E.end.shownE<=G.E.ser.best*(1+1e-9) && !G.E.end.pending &&
+      G.F.first.mode==='remap?' && G.F.first.pillRun===true && /^S cancelled/.test(G.F.after.status) && G.F.after.pillRun===false && G.F.after.play==='Physics' && G.F.end.energies.length<=1 && Math.abs(G.F.end.shownE/G.F.ser.best-1)<1e-6 && /^P done · Min: [^,(]+ \(1: [^,)]+\)/.test(G.F.end.status) && !G.F.end.pending &&
+      /^S cancelled/.test(G.G.after.status) && G.G.end.energies.length<=1 && Math.abs(G.G.end.shownE/G.G.ser.best-1)<1e-6 && /^P done · Min: [^,(]+ \(1: [^,)]+\)/.test(G.G.end.status); }
 
   if(only.includes('autocap')){ const A={rounds:[]}; restore(); window.__stirCfg(pageDef); SREP.shadow=false; const c0=ROD_CAP_MIN, c1=ROD_CAP_PER_N;   // 5.02-exp: предел автоповтора (SREP.rounds раундов подряд) считается от последнего НАЖАТИЯ: метод, нажатый после трёх раундов другого метода, получает свои три (в 5.01-exp — ни одного автоповтора)
     A.p0=shortTangle(71, 12);
@@ -522,7 +532,7 @@
     const inv1=lab.knotInvariant(flat(verts)); V.end={status:status().slice(0,190), det:_detRobust(3), invOk:inv1.ok && lab.sameKnotInvariant(inv0, inv1), clear:clearNow(), reason:window.__knotRod().endReason, hid:hid(), lit:lits(), pending:!!window.__stirAutoPending};
     // раунд начат поверх идущей серии попыток и тут же отменён кнопкой Stop: лучшая из законченных попыток остаётся в зачёте следующей Physics (разбор 5.03: раньше она выпадала — «P done · Min» показывал одну новую попытку, главный вид — её же)
     { fresh(()=>rknot(14, 777), 5, 4); seeded(193, ()=>{ H.play(); let k=0; while(H.running() && !(_msRound===2 && stepCounter>=10) && k<400000){ H.step(5); k+=5; } });
-      const done0=_msEnergies.filter(e=>isFinite(e) && e>0), best0=done0.length? Math.min.apply(null, done0) : NaN; V.ser={running:H.running(), round:_msRound, K:_msK, done:done0.map(e=>+e.toFixed(4)), best:+best0.toFixed(4)};
+      const done0=_msEnergies.filter(e=>isFinite(e) && e>0), best0=_msBest? _msBest.E : NaN;   /* рекорд серии по правилам страницы («липкий») */ V.ser={running:H.running(), round:_msRound, K:_msK, done:done0.map(e=>+e.toFixed(4)), best:+best0.toFixed(4)};
       seeded(194, ()=>H.el('stir2').onclick()); window.__knotStir(60); H.play();   // Stop посреди раунда — отмена
       V.canc={stir:!!_stir, running:H.running(), status:status().slice(0,60), play:H.el('play').textContent, round:D().round, noAuto:D().noAuto, pillRun:H.el('statusPill').classList.contains('run')};
       H.play(); runEnd(400000);
@@ -538,7 +548,7 @@
       /^P done \(round 1 after S\).*\(Stir 2\+3\) released \(100 steps\)/.test(V.end.status) && V.end.det===5 && V.end.invOk && V.end.clear>=0.999 && V.end.reason==='equilibrium' && V.end.hid==='000' && V.end.lit==='000' && !V.end.pending; }
 
   if(only.includes('status2')){ const T={};   // 5.03-exp: строка статуса в две части — полный текст остаётся в #status (его читают стенд и телеметрия), на экране слова отдельно, числа отдельно, каждое в ячейке постоянной ширины; ячейка фазы — последней
-    const sp=t=>{ setStatus(t); const v=window.__statusView(); return {text:v.text, cells:v.cells.map(c=>(c.l? c.l+' ' : '')+c.v+(c.u? ' '+c.u : '')), w:v.cells.map(c=>c.w), k:v.cells.map(c=>c.k).join(','), full:H.dbg().status===t}; };
+    const sp=t=>{ setStatus(t); const v=window.__statusView(); return {text:v.text, cells:v.cells.map(c=>(c.l? c.l+' ' : '')+c.v+(c.u? ' '+c.u : '')), w:v.cells.map(c=>c.w), k:v.cells.map(c=>c.k).join(','), full:H.dbg().status===t, ch:+v.cells.reduce((a,c)=>a+(c.l? c.l.length+0.7 : 0)+c.w+(c.u? c.u.length+0.7 : 0), 0).toFixed(1)}; };   // ch — ширина строки чисел в знаках (подписи, промежуток 0.7 знака, ячейки значений; без промежутков между ячейками)
     T.p=sp('P (Physics) · try 2/5 · 37% · straightening, step 1234 · E 12.3 · min 11.9 · motion 0.012 edge/step');
     T.sw=sp('P (Physics) · round 1 after S · 4% · swelling 61% · E 1.23e+3 · min — · motion <0.001 edge/step · thread at 61% of the set thickness');
     T.par=sp('P (Physics) · tries 2/5 done, 3 running · 41% · straightening, step 300 · E 9.87 · min 9.80 · motion 0.004 edge/step');
@@ -546,16 +556,22 @@
     T.fin=sp('P done (round 1 after S) · Min: 1.00 (1: 1.00) · S: pears ×4 on self-repulsion (Stir 2) loosened the knot (69440 steps)');
     T.stop=sp('P (Physics) · round 1 after S · try 2/2 · 56% · straightening, step 277 · E 4.52 · min 4.52 · S: stiff waves ×1 + self-repulsion (Stir 1) done (2631 steps) · stopped');
     T.idle=sp('knot built — press ▶ Physics');
+    T.big=sp('P (Physics) · 2% · swelling 12% · E 2.61e+5 · min 1.23e+6 · motion 0.300 edge/step');   // разбор 5.03: числа от ста тысяч (Ê лифта у узлов в 300 пересечений) пишутся в те же пять знаков — ячейка не растёт и соседей не сдвигает
+    T.e5=sp('P (Physics) · 9% · straightening, step 7 · E 9.65e+4 · min 9.99e+4 · motion 0.300 edge/step');
+    T.laps=sp('S (Stir 2: 4 pears on self-repulsion) · round 1 · lap 100/200 · 50% · E 45.2');   // ширина ячейки обхода — по числу запланированных обходов
     fresh(KN.trefoil.prep, 1, 5); seeded(201, ()=>H.play()); H.step(3); setStatus(runStatus()); { const v=window.__statusView(); T.live={text:v.text, k:v.cells.map(c=>c.k).join(','), full:H.dbg().status}; } H.play();
     out.status2=T;
     checks.status2=[T.p,T.sw,T.par,T.s,T.fin,T.stop,T.idle].every(q=>q.full) &&
-      T.p.text==='P (Physics) · try 2/5' && eq(T.p.cells,['37%','E 12.3','min 11.9','motion 0.012 edge/step','straightening, step 1234']) && T.p.k==='pct,E,min,mo,ph' &&
-      T.sw.text==='P (Physics) · round 1 after S · thread at 61% of the set thickness' && eq(T.sw.cells,['4%','E 1230','min —','motion <0.001 edge/step','swelling 61%']) &&
-      T.par.text==='P (Physics)' && eq(T.par.cells,['tries done 2/5','running 3','41%','E 9.87','min 9.80','motion 0.004 edge/step','straightening, step 300']) &&
+      T.p.text==='P (Physics) · try 2/5' && eq(T.p.cells,['37%','E 12.3','min 11.9','motion 0.012','straightening, step 1234']) && T.p.k==='pct,E,min,mo,ph' &&
+      T.sw.text==='P (Physics) · round 1 after S · thread at 61% of the set thickness' && eq(T.sw.cells,['4%','E 1230','min —','motion <0.001','swelling 61%']) &&
+      T.par.text==='P (Physics)' && eq(T.par.cells,['tries 2/5','run 3','41%','E 9.87','min 9.80','motion 0.004','straightening, step 300']) &&
       T.s.text==='S (Stir 1+2: stiff window ×10000 under self-repulsion + 4 pears) · round 2 · ⚠ force off (the engine backed it off after rejected steps)' && eq(T.s.cells,['lap 3/40','12%','E 45.2']) &&
       T.fin.cells.length===0 && T.fin.text==='P done (round 1 after S) · Min: 1.00 (1: 1.00) · S: pears ×4 on self-repulsion (Stir 2) loosened the knot (69440 steps)' &&
       T.stop.text==='P (Physics) · round 1 after S · try 2/2 · stopped · S: stiff waves ×1 + self-repulsion (Stir 1) done (2631 steps)' && eq(T.stop.cells,['56%','E 4.52','min 4.52','straightening, step 277']) &&
       T.idle.cells.length===0 && T.idle.text==='knot built — press ▶ Physics' && [T.p,T.sw,T.par,T.s,T.stop].every(q=>q.w.every(w=>w>=2 && w<=7)) &&
+      eq(T.big.cells,['2%','E 2.6e5','min 1.2e6','motion 0.300','swelling 12%']) && eq(T.e5.cells,['9%','E 96500','min 99900','motion 0.300','straightening, step 7']) && eq(T.big.w, T.e5.w) &&
+      eq(T.laps.cells,['lap 100/200','50%','E 45.2']) && T.laps.w[0]===7 && T.s.w[0]===5 &&
+      T.par.ch<=74 && T.p.ch<=58 &&   // строка чисел параллельной серии — не шире 74 знаков: с шестью промежутками по 12 px это ~580 px и помещается в одну строку при окне 1280 px (с подписями «tries done», «running» и единицей «edge/step» было 92 знака, 720 px, и плашка меняла высоту)
       /^P \(Physics\)/.test(T.live.text) && /^pct,E,min,mo,ph$/.test(T.live.k) && /^P \(Physics\) · \d+% · (swelling \d+%|straightening, step \d+) · E /.test(T.live.full); }
 
   if(only.includes('nogain')){ const G={}; restore(); window.__stirCfg(pageDef); const laps0=SREP.laps; SREP.laps=1;   // 5.03-exp: раунд, после которого узел вернулся к прежней энергии покоя, ничего не изменил — автоповтора нет, в статусе «Stir changed nothing». Узел — торический T(3,5): det 1 (страница считает его «возможно тривиальным»), но он НЕ тривиален; в 5.02-exp одно нажатие Stir давало три полных раунда (замер: 48–128 тысяч шагов) с возвратом к той же форме. Обходов здесь 1 — тест короче
