@@ -226,10 +226,55 @@ function pearForceList(x, c, rc, W, bg, av, lam, pe, inp, ballB, ballR, F, P) {
     F[i3] += g * dx; F[i3 + 1] += g * dy; F[i3 + 2] += g * dz; F[j3] -= g * dx; F[j3 + 1] -= g * dy; F[j3 + 2] -= g * dz;
   }
 }
+// «Тень» нити: число самопересечений её проекций на три главные плоскости инерции → [c01, c02, c12] (правило страницы shadowFree —
+// «у одной из проекций пересечений нет»; здесь со счётом: наименьшее из трёх — мера запутанности формы под силой)
+function jacobi3(A) {
+  const a = A.map(function (r) { return r.slice(); }), v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let it = 0; it < 60; it++) {
+    let p = 0, q = 1, m = Math.abs(a[0][1]); if (Math.abs(a[0][2]) > m) { m = Math.abs(a[0][2]); p = 0; q = 2; } if (Math.abs(a[1][2]) > m) { m = Math.abs(a[1][2]); p = 1; q = 2; } if (m < 1e-14) break;
+    const th = 0.5 * Math.atan2(2 * a[p][q], a[q][q] - a[p][p]), c = Math.cos(th), sn = Math.sin(th);
+    for (let k = 0; k < 3; k++) { const x = a[k][p], y = a[k][q]; a[k][p] = c * x - sn * y; a[k][q] = sn * x + c * y; }
+    for (let k = 0; k < 3; k++) { const x = a[p][k], y = a[q][k]; a[p][k] = c * x - sn * y; a[q][k] = sn * x + c * y; }
+    for (let k = 0; k < 3; k++) { const x = v[k][p], y = v[k][q]; v[k][p] = c * x - sn * y; v[k][q] = sn * x + c * y; }
+  }
+  return { vals: [a[0][0], a[1][1], a[2][2]], vecs: [[v[0][0], v[1][0], v[2][0]], [v[0][1], v[1][1], v[2][1]], [v[0][2], v[1][2], v[2][2]]] };
+}
+function shadowCross(x, stopAt) {      // stopAt — считать в каждой плоскости не дальше этого числа (дешёвая проверка «не больше k»)
+  const n = x.length / 3, lim = stopAt === undefined ? Infinity : stopAt; let cx = 0, cy = 0, cz = 0; for (let i = 0; i < n; i++) { cx += x[3 * i]; cy += x[3 * i + 1]; cz += x[3 * i + 2]; } cx /= n; cy /= n; cz /= n;
+  let a = 0, b = 0, d = 0, e = 0, f = 0, g = 0; for (let i = 0; i < n; i++) { const X = x[3 * i] - cx, Y = x[3 * i + 1] - cy, Z = x[3 * i + 2] - cz; a += X * X; b += X * Y; d += X * Z; e += Y * Y; f += Y * Z; g += Z * Z; }
+  const ev = jacobi3([[a, b, d], [b, e, f], [d, f, g]]), o = [0, 1, 2].sort(function (i, j) { return ev.vals[j] - ev.vals[i]; }), out = [], U = new Float64Array(n), V = new Float64Array(n);
+  for (const pl of [[0, 1], [0, 2], [1, 2]]) {
+    const u = ev.vecs[o[pl[0]]], w = ev.vecs[o[pl[1]]]; let c = 0;
+    for (let i = 0; i < n; i++) { U[i] = x[3 * i] * u[0] + x[3 * i + 1] * u[1] + x[3 * i + 2] * u[2]; V[i] = x[3 * i] * w[0] + x[3 * i + 1] * w[1] + x[3 * i + 2] * w[2]; }
+    for (let i = 0; i < n && c <= lim; i++) {
+      const i2 = (i + 1) % n, ax = U[i], ay = V[i], bx = U[i2], by = V[i2], ex = bx - ax, ey = by - ay, lox = Math.min(ax, bx), hix = Math.max(ax, bx), loy = Math.min(ay, by), hiy = Math.max(ay, by);
+      for (let j = i + 2; j < n; j++) {
+        if (i === 0 && j === n - 1) continue; const j2 = (j + 1) % n, px = U[j], py = V[j], qx = U[j2], qy = V[j2];
+        if ((px < lox && qx < lox) || (px > hix && qx > hix) || (py < loy && qy < loy) || (py > hiy && qy > hiy)) continue;
+        const fx = qx - px, fy = qy - py, den = ex * fy - ey * fx; if (den === 0) { if ((px - ax) * ey - (py - ay) * ex === 0) c++; continue; }
+        const t1 = ((px - ax) * fy - (py - ay) * fx) / den, t2 = ((px - ax) * ey - (py - ay) * ex) / den; if (t1 >= -1e-9 && t1 <= 1 + 1e-9 && t2 >= -1e-9 && t2 <= 1 + 1e-9) c++;
+      }
+    }
+    out.push(c);
+  }
+  return out;
+}
+function shadowMin(x, stopAt) { const c = shadowCross(x, stopAt); return Math.min(c[0], c[1], c[2]); }
 // фаза под грушами. cfg: K (число груш, 0 — без груш), w (полная ширина, доля N), v (вершин/шаг), laps, dir ('alt'|'same'),
 //   offset (сдвиг фаз, доля N), shape ('gauss'|'hann'|'mex'), lobe, A, Z, B, Zb; стандартное отталкивание: amp, bg (1|0), core, a0,
 //   rc, rcRg; «жёсткая груша»: smul (множитель жёсткости в центре груши), swidth (σ, доля N); отдельное окно жёсткости нынешнего
-//   Stir: wave:{mul, width, speed, dir, offset, waves}; выход: exitE, exitFrac; steps — явное число шагов; trace — шаг трассы
+//   Stir: wave:{mul, width, speed, dir, offset, waves}; выход: exitE, exitFrac; steps — явное число шагов; trace — шаг трассы;
+//   shadow:true — выход, как в странице, когда «тень» без самопересечений (раз в 20 шагов).
+//   ОБЪЕДИНЕНИЕ С P (слова владельца 2026-12-02: «Stir 2 нужно применять вместе с основным алгоритмом Physics»): mix:{…} — посреди хода
+//   сила снимается и идёт чистая P («проба»), затем сила возвращается (если P не привела к кольцу):
+//     on — шагов под силой между пробами (0 — без расписания); off — шагов P в пробе; drop — проба и тогда, когда «тень» под силой
+//     дала новый рекорд ≤ drop·(тень на прошлой пробе) (0 — выкл.; chk — как часто считать тень, по умолчанию 50 шагов);
+//     goX — проба продолжается до покоя, если к её концу тень ≤ goX; goE — или Ê ≤ goE·(Ê покоя до хода); goFall — или Ê за последнюю
+//     треть пробы упала больше чем на goFall (доля); full:true — каждая проба до покоя; capP — предел шагов продолжения (по умолчанию 6000).
+//   В итоге хода: probes, freeSteps (шаги P внутри хода), mixWhy ('circle' — проба дошла до кольца).
+//   Плавные варианты: fade:{X0, p, min, chk} — сила всей фазы умножается на g = max(min, (X/X0)^p), X — «тень» под силой (раз в chk
+//   шагов): по мере распутывания Stir сам уступает место изгибу (P); pulse:{period, duty} — сила включена долю duty периода, остальное
+//   время идут шаги чистой P (груши при этом продолжают скользить). gainSteps — шагов без силы, gainMean — средний множитель.
 function runPear(ctx, cfg) {
   const rod = ctx.rod, N = ctx.N, L0 = rod.L0, s = ctx.s; if (!rod.setExt) throw new Error('stirlab: this engine has no setExt');
   const amp = cfg.amp === undefined ? 100 : cfg.amp, bg = cfg.bg === undefined ? 1 : (cfg.bg ? 1 : 0), c = (cfg.core === undefined ? 4 : cfg.core) * s, a0 = cfg.a0 === undefined ? 8 : cfg.a0;
@@ -269,8 +314,44 @@ function runPear(ctx, cfg) {
   // rod.NOTES §20), и по умолчанию стенд, как и страница, ничего не добавляет. revive:true — прежнее лекарство через API для
   // старых ядер: setExt(null) (сбрасывает убавление) и своя плавная подача силы множителем fs = 1/1024, ×2 за принятый шаг до 1.
   let extZero = 0, fs = 1; const revive = cfg.revive === true;
+  const mix = cfg.mix || null, MX = { probes: 0, free: 0, why: '', since: 0, lastX: Infinity, go: 0, log: [] };
+  const probe = function () {      // чистая P посреди хода; true — ход кончен (кольцо или покой при full-выходе)
+    rod.setExt(null); if (Km) rod.setStiffMul(null);
+    const off = mix.off || 100, capP = mix.capP || 6000, E0p = lab.normE(rod.x); let n = 0, Ethird = E0p, go = !!mix.full, circle = false;
+    while (!rod.done && !out(ctx)) {
+      rod.step(); n++;
+      if (n % 10 === 0 && isCircle(rod.x)) { circle = true; break; }
+      if (!go && n === Math.floor(2 * off / 3)) Ethird = lab.normE(rod.x);
+      if (!go && n >= off) {
+        const E = lab.normE(rod.x), X = shadowMin(rod.x, (mix.goX || 0) + 1);
+        if ((mix.goX !== undefined && X <= mix.goX) || (mix.goE && E <= mix.goE * (ctx.Erest || E0p)) || (mix.goFall && E < Ethird * (1 - mix.goFall))) go = true; else break;
+      }
+      if (go && n >= off + capP) break;
+    }
+    if (!circle && rod.done && isCircle(rod.x)) circle = true;
+    MX.probes++; MX.free += n; if (go) MX.go++; MX.since = 0; acc = Infinity; travel = Infinity; fs = 1;
+    const Ee = lab.normE(rod.x); MX.lastX = shadowMin(rod.x); MX.log.push([k, n, +E0p.toFixed(1), +Ee.toFixed(2), MX.lastX, go ? 1 : 0, rod.done ? 1 : 0]);
+    if (circle) { MX.why = 'circle'; return true; }
+    return false;
+  };
+  const fade = cfg.fade || null, pulse = cfg.pulse || null; let gain = 1, gainSum = 0, gainOff = 0;
   for (; k < steps && !out(ctx); k++) {
     const kk = k0 + k;
+    if (fade && k % (fade.chk || 50) === 0) { const X0 = fade.X0 || 30, X = shadowMin(rod.x, X0 + 1); gain = X >= X0 ? 1 : Math.max(fade.min === undefined ? 0.003 : fade.min, Math.pow(X / X0, fade.p === undefined ? 2 : fade.p)); }
+    const offNow = !!pulse && (k % pulse.period) >= pulse.duty * pulse.period;
+    if (offNow) {      // шаг чистой P посреди хода: груши скользят дальше, список пар обновится по пройденному пути
+      if (Km) rod.setStiffMul(null);
+      rod.setExt(null); const i = rod.step(); if (i.rejected) rej++; else acc += (i.moved || 0); travel += vmax; gainOff++;
+      if (k % 20 === 19) { const E = lab.normE(rod.x); if (E < 1.02 || E < exitE) { k++; loose = true; break; } if (cfg.shadow && shadowMin(rod.x, 0) === 0) { k++; loose = true; break; } }
+      if (cfg.onStep && cfg.onStep(k + 1, rod, i, ctx) === false) { k++; break; }
+      continue;
+    }
+    if (mix) {
+      let fire = mix.on > 0 && MX.since >= mix.on;
+      if (!fire && mix.drop > 0 && MX.since >= (mix.minGap || 200) && k % (mix.chk || 50) === 0) { const X = shadowMin(rod.x, Math.floor(mix.drop * MX.lastX) + 1); if (X <= mix.drop * MX.lastX) fire = true; }
+      if (fire && probe()) break;
+      MX.since++;
+    }
     if (Km) {
       if (wv) { for (let q = 0; q < wW; q++) wcen[q] = woff + q * N / wW + wdir * kk * wspeed; waveProfile(Km, N, wcen, wsig, wmul); }
       if (smul) { for (let q = 0; q < K; q++) pcen[q] = c0[q] + dirs[q] * kk * vk[q]; if (wv) { waveProfile(Kt, N, pcen, ssig, smul); for (let i = 0; i < N; i++) if (Kt[i] > Km[i]) Km[i] = Kt[i]; } else waveProfile(Km, N, pcen, ssig, smul); }
@@ -293,18 +374,23 @@ function runPear(ctx, cfg) {
     }
     pearForceList(rod.x, c, rc, W, bg, av, lam, pe, inp, ballB, ballR, F, P); pairsSum += P.n; rcSum += rc / L0;
     tF += process.hrtime.bigint() - t0;
-    if (fs < 1) for (let q = 0; q < 3 * N; q++) F[q] *= fs;
+    if (fs * gain < 1) { const g = fs * gain; for (let q = 0; q < 3 * N; q++) F[q] *= g; }
+    gainSum += gain;
     rod.setExt(F);
     const i = rod.step(); if (i.rejected) rej++; else acc += i.moved; travel += vmax;
     if (i.extScale !== undefined && i.extScale < 1) { extLow++; if (i.extScale < extMin) extMin = i.extScale; }
     if (i.driven && i.extScale === 0) { extZero++; if (revive) { rod.setExt(null); fs = 1 / 1024; } } else if (fs < 1 && !i.rejected) fs = Math.min(1, 2 * fs);
     if (k % 20 === 19 && lab.normE(rod.x) < exitE) { k++; loose = true; break; }
+    if (cfg.shadow && k % 20 === 19 && shadowMin(rod.x, 0) === 0) { k++; loose = true; break; }
     if (cfg.trace && k % cfg.trace === cfg.trace - 1) trace.push([k + 1, +lab.normE(rod.x).toFixed(1), lab.knotInvariant(rod.x).crossings]);
+    if (cfg.onStep && cfg.onStep(k + 1, rod, i, ctx) === false) { k++; break; }      // наблюдатель опыта (функция, не из JSON): снимки, пробы; false — кончить ход
   }
   if (Km) rod.setStiffMul(null);
   ctx.pearStep = k0 + k;
-  ctx.steps += k; ctx.lastShift = shiftR(x0, rod.x);
+  ctx.steps += k + MX.free; ctx.lastShift = shiftR(x0, rod.x);
   const r = { drvSteps: k, rej: rej, shiftR: ctx.lastShift, Edrv: +lab.normE(rod.x).toFixed(3), loose: loose }; if (cfg.trace) r.trace = trace;
+  if (fade || pulse) { r.gainSteps = gainOff; r.gainMean = +(gainSum / Math.max(1, k - gainOff)).toFixed(3); }
+  if (mix) { r.probes = MX.probes; r.freeSteps = MX.free; r.probesGo = MX.go; r.mixWhy = MX.why; if (cfg.mixLog) r.mixLog = MX.log; ctx.freeSteps = (ctx.freeSteps || 0) + MX.free; if (MX.why === 'circle') r.loose = true; }
   if (k) { r.pairs = Math.round(pairsSum / k); r.builds = P.builds; r.rcMean = +(rcSum / k).toFixed(1); r.msForce = +(Number(tF) / 1e6 / k).toFixed(3); r.extLow = extLow; r.extMin = +extMin.toPrecision(3); r.extZero = extZero; }
   return r;
 }
@@ -405,4 +491,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { loadState, makeCtx, moves, measure, runProgram, settle, swellUp, back, runWave, waveProfile, isCircle, repelForce, runRepel, shiftR, runPear, pearEnvelope, pearListBuild, pearForceList };
+module.exports = { loadState, makeCtx, moves, measure, runProgram, settle, swellUp, back, runWave, waveProfile, isCircle, repelForce, runRepel, shiftR, runPear, pearEnvelope, pearListBuild, pearForceList, shadowCross, shadowMin };
