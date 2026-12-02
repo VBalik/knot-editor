@@ -270,7 +270,8 @@ function shadowMin(x, stopAt) { const c = shadowCross(x, stopAt); return Math.mi
 //     on — шагов под силой между пробами (0 — без расписания); off — шагов P в пробе; drop — проба и тогда, когда «тень» под силой
 //     дала новый рекорд ≤ drop·(тень на прошлой пробе) (0 — выкл.; chk — как часто считать тень, по умолчанию 50 шагов);
 //     goX — проба продолжается до покоя, если к её концу тень ≤ goX; goE — или Ê ≤ goE·(Ê покоя до хода); goFall — или Ê за последнюю
-//     треть пробы упала больше чем на goFall (доля); full:true — каждая проба до покоя; capP — предел шагов продолжения (по умолчанию 6000).
+//     треть пробы упала больше чем на goFall (доля); full:true — каждая проба до покоя; capP — предел шагов продолжения (по умолчанию 6000);
+//     x0:'rest' — опора первой пробы по drop — «тень» формы на старте хода (иначе первая проба идёт на шаге minGap и задаёт опору сама).
 //   В итоге хода: probes, freeSteps (шаги P внутри хода), mixWhy ('circle' — проба дошла до кольца).
 //   Плавные варианты: fade:{X0, p, min, chk} — сила всей фазы умножается на g = max(min, (X/X0)^p), X — «тень» под силой (раз в chk
 //   шагов): по мере распутывания Stir сам уступает место изгибу (P); pulse:{period, duty} — сила включена долю duty периода, остальное
@@ -315,6 +316,7 @@ function runPear(ctx, cfg) {
   // старых ядер: setExt(null) (сбрасывает убавление) и своя плавная подача силы множителем fs = 1/1024, ×2 за принятый шаг до 1.
   let extZero = 0, fs = 1; const revive = cfg.revive === true;
   const mix = cfg.mix || null, MX = { probes: 0, free: 0, why: '', since: 0, lastX: Infinity, go: 0, log: [] };
+  if (mix && mix.x0 === 'rest') MX.lastX = shadowMin(rod.x);      // опора первой пробы — «тень» формы покоя на старте хода (без пробы на шаге minGap)
   const probe = function () {      // чистая P посреди хода; true — ход кончен (кольцо или покой при full-выходе)
     rod.setExt(null); if (Km) rod.setStiffMul(null);
     const off = mix.off || 100, capP = mix.capP || 6000, E0p = lab.normE(rod.x); let n = 0, Ethird = E0p, go = !!mix.full, circle = false;
