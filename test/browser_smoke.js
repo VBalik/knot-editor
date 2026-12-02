@@ -12,7 +12,7 @@ const path=require('path'), fs=require('fs');
 const { chromium }=require('playwright');
 const ROOT=path.resolve(__dirname, '..'), DIR=path.join(ROOT, 'test/out/browser_smoke');
 const SRC=process.env.BS_PAGE? path.resolve(process.env.BS_PAGE) : path.join(ROOT, 'index.html'), COPY=path.join(DIR, 'page.html');
-const FIELDS=['s2n','s2a','s2z','s2w','s2v','s2b','s2l','s3n','s3a','s3w','s3v','s3b','s3l'];   // поля полосы отладки в порядке разметки
+const FIELDS=['s2n','s2a','s2z','s2w','s2v','s2b','s2l','s2p','s3n','s3a','s3w','s3v','s3b','s3l'];   // поля полосы отладки в порядке разметки
 fs.mkdirSync(DIR, {recursive:true});
 const sleep=ms=>new Promise(r=>setTimeout(r, ms));
 (async ()=>{
@@ -52,7 +52,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
       await page.mouse.move(5, 5); await sleep(350); const dim0=await look(); const r=await page.evaluate(()=>{ const q=document.getElementById('stir1').getBoundingClientRect(); return {x:q.left+q.width/2, y:q.top+q.height/2}; });
       await page.mouse.move(r.x, r.y); await sleep(350); const dim1=await look(); await page.mouse.move(5, 5); await sleep(100);
       out.steps.disabledHover={idle:dim0, hover:dim1}; C.disabledHoverSame=dim0.disabled && !dim0.hover && dim1.hover && /gradient/.test(dim0.bg) && dim0.bg===dim1.bg && dim0.filter===dim1.filter && dim0.border===dim1.border && dim0.shadow===dim1.shadow; }
-    C.debugFields=fields.every(f=>!f.missing && f.type==='number' && f.vis && f.title.length>10) && fields.map(f=>f.value).join(',')==='4,10,0,0.05,0.25,1,40,3,10000,0.04,0.1,0,6' && /Stir debug/.test(strip.text) && /temporary/i.test(strip.text) && /Temporary/.test(strip.title);
+    C.debugFields=fields.every(f=>!f.missing && f.type==='number' && f.vis && f.title.length>10) && fields.map(f=>f.value).join(',')==='4,10,0,0.05,0.25,1,40,1,3,10000,0.04,0.1,0,6' && /Stir debug/.test(strip.text) && /temporary/i.test(strip.text) && /Temporary/.test(strip.title);
     // --- трилистник → Physics → финал
     await setField('msN', 2); const built=await page.evaluate(()=>{ const b=document.querySelector('button.ex[data-knot="trefoil"]'); b.click(); return {crossings:crossings.length, det:knotDet, N, status:document.getElementById('status').textContent}; });   // пресеты в этой сборке скрыты стилем (display:none) — нажатие через DOM, как в прежних проверках
     out.steps.built=built; await sleep(300); const bBuilt=await btns(); await page.click('#play');
@@ -168,7 +168,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     const afterReload=await page.evaluate(F=>({cfg:window.__stirCfg(), vals:F.map(id=>document.getElementById(id).value), msN:document.getElementById('msN').value}), FIELDS);
     out.steps.reload={before:beforeReload, after:afterReload};
     C.settingsSurviveReload=beforeReload.cfg.s2n===6 && beforeReload.cfg.s3a===2500 && beforeReload.cfg.s2w===0.5 && beforeReload.s2w==='0.5' && beforeReload.ls.s2n===6 && beforeReload.ls.s2a===undefined && beforeReload.ls.s3l===undefined && afterReload.cfg.s2n===6 && afterReload.cfg.s3a===2500 && afterReload.cfg.s2w===0.5 && afterReload.cfg.s2v===0.02 && afterReload.cfg.s3v===0.1 &&
-      afterReload.vals.join(',')==='6,10,0,0.5,0.02,1,40,3,2500,0.04,0.1,0,6' && afterReload.msN==='2';
+      afterReload.vals.join(',')==='6,10,0,0.5,0.02,1,40,1,3,2500,0.04,0.1,0,6' && afterReload.msN==='2';
     await page.evaluate(()=>{ try{ localStorage.removeItem('knotEditorSettings'); }catch(e){} });
     // --- 5.04-exp: ВИД 3D ЗА РАЗМЕРОМ УЗЛА (жалоба владельца: «После Stir узел плохо визуализируется, масштабирование скачет в процессе»).
     // (а) кольцо размером с распутанный узел Хакена (длина 416, радиус 66) при Thick. 1 видно ЦЕЛИКОМ: у каждой из 72 точек кольца на снимке есть пиксели нити
