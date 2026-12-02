@@ -10,7 +10,8 @@
 // Что пишется: out.json — исход (phase: circle | gaveup | timeout), длина нити (сумма рёбер по кадрам: постоянна от старта Physics до конца), камера
 // (наибольший шаг расстояния за кадр, кадры с узлом за дальней плоскостью или за краем кадра), снимки s01.png… каждые 15 с и z_final.png; rec.json — запись по кадрам:
 // [t мс, расстояние камеры, радиус узла, длина нити, N, мин. ребро, макс. ребро, near, far, running, stir, шаг, масштаб пола, радиус нарисованной трубки, tubeRadius].
-// Ожидание (5.04-exp, узел Хакена, Thick. 1): phase circle; clip.frames = 0; frame.outFrames = 0; camJumps.over3pct = 0 и maxRatePerSec < 2.5 (на 5.03: кольцо радиуса 66 за дальней
+// Ожидание (5.04-exp, узел Хакена, Thick. 1): phase circle; clip.frames = 0; frame.outFrames = 0; camJumps.maxRatePerSec < 2.5 — относительная скорость камеры в секунду (шаг за кадр
+// зависит от длины кадра: при пропущенном кадре он вдвое больше, поэтому в ok входит скорость, а число шагов больше 3 % за кадр до 34 мс только печатается; на 5.03: кольцо радиуса 66 за дальней
 // плоскостью, десятки рывков по 6–19 %); L.min = L.max начиная со старта Physics (первый кадр записи — диаграмма до старта, у неё длина другая).
 'use strict';
 const path=require('path'), fs=require('fs');
@@ -58,7 +59,7 @@ function analyse(rec){   // rec: [t, camDist, R, L, N, eMin, eMax, near, far, ru
   o.edge={min:Math.min(...rec.map(r=>r[5])), max:Math.max(...rec.map(r=>r[6]))};
   const Rs=rec.map(r=>r[2]); o.R={first:Rs[0], min:Math.min(...Rs), max:Math.max(...Rs), last:Rs[Rs.length-1]};
   const Ds=rec.map(r=>r[1]); o.cam={first:Ds[0], min:Math.min(...Ds), max:Math.max(...Ds), last:Ds[Ds.length-1]};
-  // шаг камеры за кадр. Кадр с настоящей отрисовкой (каждый BV_EVERY-й и перед снимком) при программном рендере длится 0.2–1 с — за такой кадр камера
+  // шаг камеры. Кадр с настоящей отрисовкой (каждый BV_EVERY-й и перед снимком) при программном рендере длится 0.2–1 с — за такой кадр камера
   // проходит положенные 0.1 с слежения одним шагом; рывком считается шаг больше 3 % за ОБЫЧНЫЙ кадр (не длиннее 34 мс, то есть от 30 кадров/с) — так выглядел
   // порог 6 % до 5.04 (6–19 % за кадр в 16 мс: скорость 3.7–12 в секунду); вторая мера — наибольшая относительная скорость камеры в секунду (при росте кольца на 5.04 — до 1)
   let jumps=0, maxJump=0, maxSlow=0, slow=0, moves=0, maxRate=0; const jl=[];
@@ -110,6 +111,9 @@ function analyse(rec){   // rec: [t, camDist, R, L, N, eMin, eMax, near, far, ru
       updateCrossInfo(); updateKnotType(); if(typeof renderDraw==='function') renderDraw();
       return {nc:crossings.length, matched, expect:J.crossings, det:knotDet, isUnknot, pending:pendingCount(), N, L0, L:N*L0};
     }, J); }
+    // Thick. — ПОСЛЕ постройки узла: страница сама подбирает толщину новому узлу (тривиальному в 42 пересечения ставит 3, узлу Хакена — 1); в out.json — настоящая
+    await page.evaluate(th=>{ const el=document.getElementById('thick'); el.value=String(th); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }, TH); await sleep(400);
+    out.thick=await page.evaluate(()=>thickCoef);
     await page.evaluate((every)=>{ const rr=renderer.render.bind(renderer); let c=0; renderer.render=function(s, cam){ if(window.__forceRender || s!==scene || (c++ % every)===0) rr(s, cam); }; }, EVERY);
     const shot=async(file)=>{ await page.evaluate(()=>{ window.__forceRender=true; }); await sleep(250); await page.screenshot({path:file}); await page.evaluate(()=>{ window.__forceRender=false; }); };
     await sleep(500); await shot(path.join(DIR, '0_built.png'));
@@ -125,7 +129,7 @@ function analyse(rec){   // rec: [t, camDist, R, L, N, eMin, eMax, near, far, ru
     const r=await stopRec(page); out.recErr=r.err; out.an=analyse(r.rec); fs.writeFileSync(path.join(DIR, 'rec.json'), JSON.stringify(r.rec));
     // длина нити от старта Physics (первые кадры записи — диаграмма до старта)
     { const run=r.rec.filter(q=>q[9]===1 || q[11]>0), Ls=run.map(q=>q[3]); out.lengthInRun=Ls.length? {min:Math.min(...Ls), max:Math.max(...Ls), frames:Ls.length} : null; }
-    out.ok=phase==='circle' && out.an.clip.frames===0 && out.an.frame.outFrames===0 && out.an.camJumps.over3pct===0 && out.an.camJumps.maxRatePerSec<2.5 && !!out.lengthInRun && (out.lengthInRun.max-out.lengthInRun.min)<=1e-6*out.lengthInRun.max && log.pageErrors.length===0;
+    out.ok=phase==='circle' && out.an.clip.frames===0 && out.an.frame.outFrames===0 && out.an.camJumps.maxRatePerSec<2.5 && out.thick===TH && !!out.lengthInRun && (out.lengthInRun.max-out.lengthInRun.min)<=1e-6*out.lengthInRun.max && log.pageErrors.length===0;
   }catch(e){ out.error=String(e && e.stack || e).slice(0,800); out.ok=false; }
   out.pageErrors=log.pageErrors; out.consoleErr=log.console.filter(t=>!/GPU stall|ERR_CONNECTION_REFUSED/.test(t)).slice(0,5);
   fs.writeFileSync(path.join(DIR, 'out.json'), JSON.stringify(out, null, 1)); console.log(JSON.stringify(out)); await browser.close();

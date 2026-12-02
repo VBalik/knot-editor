@@ -7457,8 +7457,9 @@ function segSegD2(ax,ay,az, bx,by,bz, cx,cy,cz, dx,dy,dz){   // квадрат �
   const px=wx+sN*ux-tN*vx, py=wy+sN*uy-tN*vy, pz=wz+sN*uz-tN*vz; return px*px+py*py+pz*pz;
 }
 function fatRadius(vs, rad, Rv, share){   // радиус трубки для показа: rad — настоящий, Rv — радиус вида, share — наименьшая доля
-  const want=share*Rv, n=vs? vs.length : 0; _fatHardLast=rad;
+  const want=share*Rv, n=vs? vs.length : 0; _fatHardLast=Infinity;   // утолщение не положено (нить и так не тоньше доли радиуса вида): потолка нет — сглаженный радиус спадает к настоящему сам (второй круг разбора: потолок, равный настоящему радиусу, срезал толщину на 17–20 % за кадр, когда радиус вида быстро падал на стыке попыток серии)
   if(!(want>rad) || !(rad>0) || n<8) return rad;
+  _fatHardLast=rad;
   let lmax=0, lsum=0, amin=Infinity;   // предел по изгибу: радиус изгиба ломаной в вершине ≈ ребро/угол поворота
   { let p=vs[n-1], q=vs[0], ex=q.x-p.x, ey=q.y-p.y, ez=q.z-p.z, el=Math.sqrt(ex*ex+ey*ey+ez*ez);
     for(let i=0;i<n;i++){ const r=vs[(i+1)%n], fx=r.x-q.x, fy=r.y-q.y, fz=r.z-q.z, fl=Math.sqrt(fx*fx+fy*fy+fz*fz);
@@ -7489,20 +7490,21 @@ function mainTubeRadius(){   // радиус трубки главного ви�
   // ТОЛЩИНА ПОКАЗА ВО ВРЕМЕНИ (разбор 5.04-exp, две линзы): правило fatRadius — одно число на всю нить по наименьшему просвету, и в момент, когда
   // размыкается или смыкается самый тесный контакт прядей, оно меняется в разы за 1–4 шага ядра — вся нить разом «жирнела» в 1.4–2.7 раза за кадр
   // (нажатие Stir, конец раунда, последний контакт распутывающегося узла), а на кадре конца счёта прыгала на 16–19 % (радиус вида менялся на радиус узла).
-  // Теперь правило — ЦЕЛЬ (_fatTgt), а рисуется сглаженный радиус _fatR: в счёте и ещё секунду-две после него он идёт к цели экспонентой (fatFollow: вверх
-  // 0.6 с, вниз 0.2 с) и никогда не выше жёсткого потолка формы (_fatHard: 0.6 просвета, 1.2 радиуса изгиба — при быстром сближении прядей трубки могут соприкоснуться на два-три кадра, пока
+  // Теперь правило — ЦЕЛЬ (_fatTgt), а рисуется сглаженный радиус _fatR: в счёте и ещё секунду-две после него он идёт к цели экспонентой в логарифме (fatFollow: вверх
+  // 0.6 с, вниз 0.3 с) и никогда не выше жёсткого потолка формы (_fatHard: 0.6 просвета, 1.2 радиуса изгиба — при быстром сближении прядей трубки могут соприкоснуться на два-три кадра, пока
   // сглаживание догоняет, но не слиться надолго; при потолке строже половины просвета он сам давал рывок −14 % за кадр) и не ниже настоящего радиуса. Доводку ведут только кадры (_fatOn ставит fatFollow в счёте, снимает — когда в покое дошёл до цели); без
-  // кадров (стенд, покой, новый узел в покое) рисуется ровно правило.
+  // кадров (стенд, покой) и у подменённого узла рисуется ровно правило.
   const live=running || !!_stir || !!_par, phys=tubeRadius*swellShown((_par && _par.preview)? _par.preview.inflate : ((_par || !_rod || _rodFor!==verts)? 1 : _inflate), _thickFit);
   const tgt=fatRadius(verts, phys, (live && _viewR>0)? _viewR : viewRadius(), VIEW.minR); _fatTgt=tgt; _fatHard=_fatHardLast;   // в счёте — по радиусу вида (идёт за узлом плавно), в покое — по самому узлу
-  if(!_fatOn || !(_fatR>0)) return _fatR=tgt;
+  const same=(verts===_fatFor) || !!(_par && _par.preview); _fatFor=verts;   // та же нить, что в прошлый раз? (у предпросмотра параллельной серии массив вершин новый каждый кадр — это та же попытка)
+  if(!_fatOn || !(_fatR>0) || !same) return _fatR=tgt;   // сглаживается одна нить во времени; подменили узел (пресет, рисунок, выбор попытки, новая попытка серии, возврат лучшей) — сразу правило его формы (второй круг разбора: новый узел до секунды рисовался толщиной прежнего)
   return _fatR=Math.max(phys, Math.min(_fatR, _fatHard));
 }
 function fatFollow(dt){   // начало кадра: сглаженный радиус показа делает шаг к цели (её посчитала последняя перестройка трубки)
   const live=running || !!_stir || !!_par; if(live) _fatOn=true;
   if(!_fatOn || !(_fatR>0) || !(_fatTgt>0) || !(dt>0)) return;
   if(dt>(live? 0.1 : 1)) dt=live? 0.1 : 1;
-  _fatR+=(_fatTgt-_fatR)*(1-Math.exp(-dt/(_fatTgt>_fatR? VIEW.fatUp : VIEW.fatDn)));
+  _fatR*=Math.pow(_fatTgt/_fatR, 1-Math.exp(-dt/(_fatTgt>_fatR? VIEW.fatUp : VIEW.fatDn)));   // к цели — в логарифме (толщина воспринимается отношением): шаг за кадр зависит от того, во сколько раз цель дальше, слабее, чем при линейном сближении
   if(!live && Math.abs(_fatR-_fatTgt)<=0.005*_fatTgt){ _fatR=_fatTgt; _fatOn=false; }   // покой, дошли: дальше ровно правило
 }
 function fatSync(){   // конец кадра: кадр счёта трубку перестроил сам; где его не было (покой после счёта, кадр без новых шагов, статичный показ попытки в серии) — перестроить, когда нарисованный радиус отстал от сглаженного больше чем на 2 % (а дойдя до цели — точно)
@@ -7602,10 +7604,15 @@ function msWinFit(w, force){   // КАДРИРОВАНИЕ ОКНА ПОПЫТК
   cam.position.set(c.x+dir.x, c.y+dir.y, c.z+dir.z); cam.lookAt(c); msWinClip(w); cam.updateProjectionMatrix();
   if(w.controls) w.controls.update();
 }
-function msWinRad(w, vs, phys){   // радиус трубки окна попытки (разбор 5.04-exp). Маленькое окно: не тоньше VIEW.winR радиуса узла — линия около 1 px; пределы по просвету
+function msWinRad(w, vs, phys, live){   // радиус трубки окна попытки (разбор 5.04-exp). Маленькое окно: не тоньше VIEW.winR радиуса узла — линия около 1 px; пределы по просвету
   // и изгибу тут не действуют (у настоящего узла в покое они срезали утолщение до ×1.5 — нить в окне 170×138 оставалась тусклым пунктиром в четверть пикселя,
-  // а пряди на контакте в окне такого размера всё равно неразличимы). Окно, раскрытое на всё поле, — по правилу главного вида (иначе та же попытка втрое толще)
-  const R=viewRadius(vs); return (_msMax===w)? fatRadius(vs, phys, R, VIEW.minR) : Math.max(phys, VIEW.winR*R); }
+  // а пряди на контакте в окне такого размера всё равно неразличимы). Окно, раскрытое на всё поле, — по правилу главного вида (иначе та же попытка втрое толще);
+  // у раскрытого ЖИВОГО окна параллельной серии (live) правило — цель, радиус идёт к ней во времени, как в главном виде (второй круг разбора: ×1.5 за снимок)
+  const R=viewRadius(vs); if(_msMax!==w){ w.fatR=0; return Math.max(phys, VIEW.winR*R); }
+  const tgt=fatRadius(vs, phys, R, VIEW.minR), hard=_fatHardLast, now=performance.now(); let dt=(w.fatT>0? (now-w.fatT)/1000 : 0); w.fatT=now;
+  if(!live || !(w.fatR>0) || !(dt>0)) return w.fatR=tgt;
+  if(dt>0.25) dt=0.25; w.fatR*=Math.pow(tgt/w.fatR, 1-Math.exp(-dt/(tgt>w.fatR? VIEW.fatUp : VIEW.fatDn)));
+  return w.fatR=Math.max(phys, Math.min(w.fatR, hard)); }
 function msWinRetube(w){   // раскрыли или свернули законченное окно — трубка по правилу нового состояния (живое окно серии перестроит следующий снимок)
   try{ if(!w || !w.mesh || !w.verts || !w.verts.length) return; const g=tubeGeometryFor(w.verts, false, msWinRad(w, w.verts, 0.5*thickCoef*unitLen()*w.thick*swellShown(1, w.thick))); w.mesh.geometry.dispose(); w.mesh.geometry=g; }catch(e){}
 }
@@ -7762,10 +7769,10 @@ function onResize(){
    умножением своего расстояния, так что поворот и зум пользователя сохраняются. Длину нити это не трогает: рёбра ядра нерастяжимы. */
 const VIEW={ att:0.25, rel:1.6, band:0.86, fill:0.94, rest:0.3, jump:0.75,   // слежение: постоянные времени (с) подъёма, спада и доводки в покое; мёртвая зона (узел меньше кадра не более чем на 14 % — камера стоит; вышел из неё — кадр лениво идёт к 94 % заполнения); jump — форма за кадр стала меньше 75 % прежней (новая попытка, другой снимок серии): это подмена, кадр идёт к ней быстро
   unit:5,                    // радиус узла, при котором сцена прежних размеров (пол 120, клетка 1, теневая камера ±10): всё растёт как _viewR/unit
-  minR:0.0035, cap:0.25, capK:0.5, hard:0.6, hardK:1.2, fatUp:0.6, fatDn:0.2, winR:0.011 };   // наименьшая толщина показа: доля радиуса вида (главный вид; окно попытки), не толще cap просвета между прядями и capK радиуса изгиба (fatRadius); hard/hardK — жёсткий потолок сглаженной толщины, fatUp/fatDn — её постоянные времени вверх и вниз (с)
+  minR:0.0035, cap:0.25, capK:0.5, hard:0.6, hardK:1.2, fatUp:0.6, fatDn:0.3, winR:0.011 };   // наименьшая толщина показа: доля радиуса вида (главный вид; окно попытки), не толще cap просвета между прядями и capK радиуса изгиба (fatRadius); hard/hardK — жёсткий потолок сглаженной толщины, fatUp/fatDn — её постоянные времени вверх и вниз (с)
 let _fitR=0;    // радиус узла при последнем кадрировании
 let _viewR=0, _viewT=0, _fitD=0, _camTs=0, _viewK=1, _tubeShown=0, _viewRel=false, _viewLastR=0;   // радиус вида (сглаженный) и его цель; расстояние камеры «узел точно в кадре» для _viewR; метка времени прошлого кадра; масштаб сцены; радиус нарисованной трубки; идёт ли ленивый спад; радиус узла на прошлом кадре
-let _fatR=0, _fatTgt=0, _fatHard=Infinity, _fatOn=false;   // толщина показа главного вида: сглаженный радиус, цель (правило fatRadius), жёсткий потолок формы, идёт ли доводка (mainTubeRadius, fatFollow, fatSync)
+let _fatR=0, _fatTgt=0, _fatHard=Infinity, _fatOn=false, _fatFor=null;   // толщина показа главного вида: сглаженный радиус, цель (правило fatRadius), жёсткий потолок формы, идёт ли доводка, массив вершин, для которого она считалась (mainTubeRadius, fatFollow, fatSync)
 function fitDist(R, cam){ const c=cam||camera, fov=c.fov*Math.PI/180, aspect=Math.max(0.35, c.aspect||1); return Math.max(R/Math.tan(fov/2), R/(Math.tan(fov/2)*aspect))*1.25 + R*0.6; }
 function viewRadius(vs){ let R=0; for(const v of (vs||verts)){ const d=v.x*v.x+v.y*v.y+v.z*v.z; if(d>R) R=d; } return Math.max(Math.sqrt(R), 2); }   // камера смотрит в начало координат — радиус от него же (узел центрирован)
 function viewScale(){   // сцена в масштабе вида: пол и сетка (клетка k), ключевой свет и его теневая камера
@@ -8314,7 +8321,7 @@ function parRender(){
   if(_parFrame%(_par.active.size<=4? 2 : 3)===0){       // живые окна — через 1–2 кадра, облегчённая трубка
     for(const [k,aa] of _par.active){ const w=(_par.jobs && _par.jobs[k] && _par.jobs[k].win) || _par.wins[k]; if(!w || !w.mesh || !aa.verts || w.hidden) continue;   // скрытые (под раскрытым окном) не перестраиваем
       const f=parInterp(aa, now); if(!f) continue; const vs=_vertsFromFlat(f);
-      try{ const g=tubeGeometryFor(vs, true, msWinRad(w, vs, 0.5*thickCoef*unitLen()*(aa.thick>0? aa.thick : 1)*swellShown(aa.inflate, aa.thick)), w.mesh.geometry); if(g!==w.mesh.geometry){ w.mesh.geometry.dispose(); w.mesh.geometry=g; } w.verts=vs; msWinFit(w, false); }catch(e){} } }
+      try{ const g=tubeGeometryFor(vs, true, msWinRad(w, vs, 0.5*thickCoef*unitLen()*(aa.thick>0? aa.thick : 1)*swellShown(aa.inflate, aa.thick), true), w.mesh.geometry); if(g!==w.mesh.geometry){ w.mesh.geometry.dispose(); w.mesh.geometry=g; } w.verts=vs; msWinFit(w, false); }catch(e){} } }
   _par.dirty=false;
 }
 function parFinish(circleStop){
