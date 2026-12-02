@@ -25,7 +25,7 @@
     const msgs=[]; const T=req('three');
     const sb={ console, setTimeout, clearTimeout, setInterval, clearInterval, performance, MessageChannel, WebAssembly, atob:(typeof atob==='function'? atob : (s)=>Buffer.from(s,'base64').toString('binary')),
       TextDecoder, TextEncoder, URL, Blob:function(){}, navigator:{userAgent:'worker-exec', hardwareConcurrency:4}, location:{protocol:'blob:', href:'blob:worker-exec', host:''},
-      addEventListener(){}, removeEventListener(){}, fetch:async()=>{ throw new Error('no fetch'); },
+      addEventListener(){}, removeEventListener(){}, fetch:async()=>{ throw new Error('no fetch'); }, __noWallGate:true,   // 5.03-exp: сторож замирания (по часам) на стенде выключен и в воркере — как в главном потоке (harness.js)
       importScripts(){ sb.THREE=Object.assign({}, T); },
       postMessage(m){ msgs.push(Object.assign({t:performance.now()}, m)); } };
     sb.self=sb; vm.createContext(sb);

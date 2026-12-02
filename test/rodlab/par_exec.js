@@ -25,7 +25,8 @@
     constructor(){ spawned++; const me=this; this.dead=false; this.onmessage=null; this.onerror=null;
       const sb={ console, setTimeout, clearTimeout, setInterval, clearInterval, performance, MessageChannel, WebAssembly, atob:(typeof atob==='function'? atob : (s)=>Buffer.from(s,'base64').toString('binary')),
         TextDecoder, TextEncoder, URL, Blob:function(){}, navigator:{userAgent:'par-exec', hardwareConcurrency:4}, location:{protocol:'blob:', href:'blob:par-exec', host:''},
-        addEventListener(){}, removeEventListener(){}, fetch:async()=>{ throw new Error('no fetch'); }, importScripts(){ sb.THREE=Object.assign({}, T); },
+        addEventListener(){}, removeEventListener(){}, fetch:async()=>{ throw new Error('no fetch'); }, __noWallGate:true,   // 5.03-exp: сторож замирания (по часам) на стенде выключен и в воркере — как в главном потоке (harness.js)
+        importScripts(){ sb.THREE=Object.assign({}, T); },
         postMessage(m){ posted++;
           if(m && (m.type==='done' || (m.type==='progress' && !me.seenProgress))){ if(m.type==='progress') me.seenProgress=true;   // что считает сам воркер: толщина и запретное расстояние в его единицах (в начале счёта и в конце)
             try{ const q=vm.runInContext('({tc:thickCoef, su:sNominal()/unitLen(), fit:_thickFit, key:constsKey()})', sb); inWorker.push({k:m.k, at:m.type, tc:q.tc, s_over_u:+q.su.toFixed(9), fit:+q.fit.toFixed(6), key:q.key}); }catch(e){ inWorker.push({k:m.k, at:m.type, err:String(e && e.message || e).slice(0,120)}); } }

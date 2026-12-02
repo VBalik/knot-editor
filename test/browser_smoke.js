@@ -1,4 +1,5 @@
-// browser_smoke.js — дымовой тест кнопок Stir 1 / Stir 2 / Stir 3 в настоящем браузере (Playwright + Chromium, WebGL программный; 5.01-exp, дополнен в 5.02-exp).
+// browser_smoke.js — дымовой тест кнопок Stir 1 / Stir 2 / Stir 3 в настоящем браузере (Playwright + Chromium, WebGL программный; 5.01-exp, дополнен в 5.02-exp и 5.03-exp:
+// кнопки Stir не прячутся, а гаснут, и действуют прямо во время P; строка статуса в две части; запятая и стрелки в полях отладки).
 // НЕ через harness.js:   node test/browser_smoke.js        (страница — index.html; BS_PAGE=<файл> — другая; нужен пакет playwright с Chromium:
 // в облачной сессии он установлен заранее, на Mac — npm i playwright). Копия страницы с локальным three.js и снимки — в test/out/browser_smoke/.
 // Шаги: загрузка → трилистник → Physics → финал → три кнопки видны и не горят → Stir 2 (горит, статус называет Stir 2, шаги идут) →
@@ -31,31 +32,44 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
   page.on('dialog', async d=>{ log.dialogs.push({t:Date.now()-t0, text:d.message().slice(0,300)}); try{ await d.dismiss(); }catch(e){} });
   const status=()=>page.evaluate(()=>document.getElementById('status').textContent);
   const waitStatus=async(re, ms)=>{ const t=Date.now(); let s=''; while(Date.now()-t<ms){ s=await status(); if(re.test(s)) return {ok:true, ms:Date.now()-t, s}; await sleep(100); } return {ok:false, ms:Date.now()-t, s}; };
-  const btns=()=>page.evaluate(()=>['stir1','stir2','stir3'].map(id=>{ const b=document.getElementById(id), r=b.getBoundingClientRect(); return {id, hidden:b.hidden, shown:r.width>0 && r.height>0, on:b.classList.contains('on'), pressed:b.getAttribute('aria-pressed'), text:b.textContent, x:Math.round(r.left), y:Math.round(r.top), w:Math.round(r.width)}; }));
+  const btns=()=>page.evaluate(()=>['stir1','stir2','stir3'].map(id=>{ const b=document.getElementById(id), r=b.getBoundingClientRect(); return {id, hidden:b.hidden, disabled:b.disabled, shown:r.width>0 && r.height>0, on:b.classList.contains('on'), pressed:b.getAttribute('aria-pressed'), text:b.textContent, x:Math.round(r.left), y:Math.round(r.top), w:Math.round(r.width)}; }));
   const lit=b=>b.map(q=>(q.on && q.pressed==='true')? 1 : (!q.on && q.pressed==='false')? 0 : 9).join('');
-  const vis=b=>b.map(q=>(!q.hidden && q.shown)? 1 : 0).join('');
+  const vis=b=>b.map(q=>(!q.hidden && q.shown && !q.disabled)? 1 : 0).join('');   // 5.03-exp: «доступна» — на месте и не погашена (кнопки больше не прячутся)
+  const xs=b=>b.map(q=>q.x+':'+q.w).join(',');
   const setField=async(id, v)=>{ await page.fill('#'+id, String(v)); await page.press('#'+id, 'Enter'); await page.evaluate(id=>document.getElementById(id).blur(), id); };
   try{
     await page.goto('file://'+COPY); await page.waitForFunction(()=>typeof window.__stirDbg==='function' && !!document.getElementById('gl'), null, {timeout:60000}); await sleep(800);
     await page.evaluate(()=>{ try{ localStorage.removeItem('knotEditorSettings'); }catch(e){} }); await page.reload(); await page.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(800);   // чистые настройки: умолчания страницы
-    // --- загрузка: кнопки скрыты, отладочные поля на месте, с умолчаниями и подсказками
+    // --- загрузка: кнопки на месте, но погашены; отладочные поля на месте, с умолчаниями и подсказками
     const b0=await btns();
     const fields=await page.evaluate(F=>F.map(id=>{ const el=document.getElementById(id); return el? {id, value:el.value, type:el.type, title:(el.title||'').slice(0,60), min:el.min, max:el.max, vis:el.getBoundingClientRect().width>0} : {id, missing:true}; }), FIELDS);
     const strip=await page.evaluate(()=>{ const s=document.getElementById('stirDbg'), r=s.getBoundingClientRect(); return {text:s.textContent.replace(/\s+/g,' ').trim().slice(0,80), h:Math.round(r.height), w:Math.round(r.width), title:(s.title||'').slice(0,50)}; });
     out.steps.load={tag:await page.evaluate(()=>window.__buildTag), buttons:b0, fields, strip, cfg:await page.evaluate(()=>window.__stirCfg())};
-    C.loadButtonsHidden=vis(b0)==='000' && lit(b0)==='000' && b0.map(q=>q.text).join('|')==='Stir 1|Stir 2|Stir 3';
+    C.loadButtonsDisabled=vis(b0)==='000' && b0.every(q=>q.shown && !q.hidden && q.disabled) && lit(b0)==='000' && b0.map(q=>q.text).join('|')==='Stir 1|Stir 2|Stir 3';
     C.debugFields=fields.every(f=>!f.missing && f.type==='number' && f.vis && f.title.length>10) && fields.map(f=>f.value).join(',')==='4,10,0,0.05,0.25,1,40,3,10000,0.04,0.1,0,6' && /Stir debug/.test(strip.text) && /temporary/i.test(strip.text) && /Temporary/.test(strip.title);
     // --- трилистник → Physics → финал
     await setField('msN', 2); const built=await page.evaluate(()=>{ const b=document.querySelector('button.ex[data-knot="trefoil"]'); b.click(); return {crossings:crossings.length, det:knotDet, N, status:document.getElementById('status').textContent}; });   // пресеты в этой сборке скрыты стилем (display:none) — нажатие через DOM, как в прежних проверках
-    out.steps.built=built; await sleep(300); await page.click('#play');
+    out.steps.built=built; await sleep(300); const bBuilt=await btns(); await page.click('#play');
+    // 5.03-exp: строка статуса в две части — слова сверху, числа снизу в ячейках постоянной ширины: пока состав ячеек тот же, их левые края и правые края значений не двигаются
+    const stat={sigs:{}, n:0}; let bRun=null;
+    for(let q=0;q<60;q++){ const v=await page.evaluate(()=>{ const nums=document.getElementById('stNums'), full=document.getElementById('status'), fr=full.getBoundingClientRect();
+        return {running, full:full.textContent, fullW:fr.width, text:document.getElementById('stText').textContent, hidden:nums.hidden, cells:[...nums.querySelectorAll('.c')].map(c=>{ const r=c.getBoundingClientRect(), w=c.querySelector('.v').getBoundingClientRect(); return {l:(c.querySelector('.l')||{}).textContent||'', v:c.querySelector('.v').textContent, x:r.left, vr:w.right}; })}; });
+      if(v.running && v.cells.length){ if(!bRun) bRun=await btns(); const sig=v.cells.map(c=>c.l).join('|'), g=stat.sigs[sig]||(stat.sigs[sig]={n:0, x:v.cells.map(c=>[c.x,c.x]), vr:v.cells.map(c=>[c.vr,c.vr]), vals:new Set(), sample:v});
+        g.n++; v.cells.forEach((c,i)=>{ g.x[i][0]=Math.min(g.x[i][0],c.x); g.x[i][1]=Math.max(g.x[i][1],c.x); g.vr[i][0]=Math.min(g.vr[i][0],c.vr); g.vr[i][1]=Math.max(g.vr[i][1],c.vr); }); g.vals.add(v.cells.map(c=>c.v).join(' ')); stat.n++; }
+      if(!v.running && /^P done/.test(v.full)) break; await sleep(60); }
+    const sg=Object.values(stat.sigs); out.steps.statusView={samples:stat.n, groups:sg.map(g=>({n:g.n, distinct:g.vals.size, labels:g.sample.cells.map(c=>c.l), text:g.sample.text, full:g.sample.full, drift:Math.max(...g.x.map(a=>a[1]-a[0]), ...g.vr.map(a=>a[1]-a[0]))}))};
+    C.statusTwoParts=stat.n>=5 && sg.length>=1 && sg.every(g=>g.sample.fullW<=2 && /^P \(Physics\)/.test(g.sample.text) && !/\d%|step \d|E \d/.test(g.sample.text) && g.sample.cells.some(c=>c.l==='E') && g.sample.cells.some(c=>c.l==='motion') && Math.max(...g.x.map(a=>a[1]-a[0]), ...g.vr.map(a=>a[1]-a[0]))<0.05) && sg.some(g=>g.vals.size>=3);
     const p1=await waitStatus(/^P done/, 180000); const b1=await btns(); out.steps.physics={ms:p1.ms, status:p1.s.slice(0,120), buttons:b1};
+    const endView=await page.evaluate(()=>({text:document.getElementById('stText').textContent, hidden:document.getElementById('stNums').hidden, full:document.getElementById('status').textContent}));
+    C.statusAtRest=p1.ok && endView.hidden && endView.text===endView.full && /^P done/.test(endView.text);
     C.afterPhysicsVisibleUnlit=p1.ok && vis(b1)==='111' && lit(b1)==='000';
+    C.buttonsStayPut=!!bRun && xs(bBuilt)===xs(b0) && xs(bRun)===xs(b0) && xs(b1)===xs(b0) && vis(bRun)==='111';   // 5.03-exp: кнопки Stir стоят на одном месте до счёта, во время P и после него (раньше появлялись и исчезали, а кнопка Physics меняла ширину — соседи прыгали под курсором); во время P одной нитью они доступны
     // --- поле отладки действует: груши медленнее (раунд дольше — успеть переключить методы на занятой машине)
-    await setField('s2v', 0.02); const cfgSlow=await page.evaluate(()=>window.__stirCfg()); C.fieldApplies=cfgSlow.s2v===0.02;
+    await setField('s2v', 0.02); await setField('s3v', 0.02); const cfgSlow=await page.evaluate(()=>window.__stirCfg()); C.fieldApplies=cfgSlow.s2v===0.02 && cfgSlow.s3v===0.02;   // 5.03-exp: медленнее и волны Stir 3 — обходы считаются по каждому методу, и быстрые волны успели бы пройти свой обход, пока тест переключает кнопки (раунд кончился бы сам, как только Stir 2 отпущен)
     // --- Stir 2: горит, статус называет Stir 2, шаги идут
     await page.click('#stir2'); const s2=await waitStatus(/^S \(Stir 2: 4 pears on self-repulsion\) · round 1/, 20000); const b2=await btns();
     const st2a=await page.evaluate(()=>({step:stepCounter, i:_sw? _sw.i : -1, running, stir:!!_stir, pears:_sw? _sw.pears.length : -1, ext:!!_rodExt, mul:!!_rodMul, play:document.getElementById('play').textContent})); await sleep(700);
-    const st2b=await page.evaluate(()=>({step:stepCounter, i:_sw? _sw.i : -1, E:_ePrev}));
+    const st2b=await page.evaluate(()=>({step:stepCounter, i:_sw? _sw.i : -1, E:_ePrev})); C.buttonsStayPutInRound=xs(b2)===xs(b0);
     out.steps.stir2={status:s2.s, ms:s2.ms, buttons:b2, a:st2a, b:st2b};
     C.stir2Lit=s2.ok && lit(b2)==='010' && vis(b2)==='111' && st2a.running && st2a.stir && st2a.pears===4 && st2a.ext && !st2a.mul && st2a.play==='Stop';
     C.stir2StepsAdvance=st2b.i>st2a.i && st2a.i>=0;
@@ -83,7 +97,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     await page.click('#stir3'); const afterRel=await page.evaluate(()=>({stir:!!_stir, sw:!!_sw, ext:!!_rodExt, mul:!!_rodMul, noAuto:_stirNoAuto, lit:window.__stirDbg().lit}));
     const pEnd=await waitStatus(/^P done \(round 1 after S\)/, 120000); const b4=await btns();
     out.steps.release={after:afterRel, status:pEnd.s, ms:pEnd.ms, buttons:b4};
-    C.releaseEndsRound=!afterRel.stir && !afterRel.sw && !afterRel.ext && !afterRel.mul && afterRel.noAuto && afterRel.lit.length===0 && pEnd.ok && /\(Stir 2\+3\) done \(\d+ steps\)/.test(pEnd.s) && lit(b4)==='000' && vis(b4)==='111';
+    C.releaseEndsRound=!afterRel.stir && !afterRel.sw && !afterRel.ext && !afterRel.mul && afterRel.noAuto && afterRel.lit.length===0 && pEnd.ok && /\(Stir 2\+3\) released \(\d+ steps\)/.test(pEnd.s) && lit(b4)==='000' && vis(b4)==='111';
     // --- раунд до собственного конца (быстрые волны: обход за N/2 шагов), затем P; автоповтора у трилистника нет
     await setField('s3v', 2); await page.click('#stir3'); const sN=await waitStatus(/^S \(Stir 3: /, 20000); const bN=await btns(); const pN=await waitStatus(/^P done \(round 2 after S\)/, 120000); const bN2=await btns();
     out.steps.natural={start:sN.s, lit:lit(bN), end:pN.s, ms:pN.ms, buttons:bN2}; C.naturalEnd=sN.ok && lit(bN)==='001' && pN.ok && /S: stiff waves ×3 \(Stir 3\) done \(\d+ steps\)/.test(pN.s) && lit(bN2)==='000' && vis(bN2)==='111';
@@ -98,11 +112,14 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     await page.click('#play'); const sFFc=await status(); out.steps.firstFrame={clicks:ff, status:sFF.s, set:ffSet, cancelled:sFFc};
     C.firstFrame=ff.a.mode==='remap?' && !ff.a.sw && ff.a.lit.join()==='2' && ff.a.status==='S (Stir 2) · starting…' && ff.b.mode==='remap?' && !ff.b.sw && ff.b.lit.join()==='2,3' && ff.b.btn==='011' && ff.b.status==='S (Stir 2+3) · starting…' &&
       sFF.ok && !!ffSet && ffSet.set0.join()==='2,3' && ffSet.pears===4 && ffSet.w3===3 && ffSet.vg===0.02 && /^S cancelled/.test(sFFc);
-    // --- во время P кнопки скрыты и нажатие не действует
-    const dP=await page.evaluate(()=>{ document.getElementById('play').click(); const b=()=>['stir1','stir2','stir3'].map(id=>document.getElementById(id).hidden? 1 : 0).join(''); const r={running, hid:b(), step0:stepCounter};
-      document.getElementById('stir2').click(); r.afterClick={stir:!!_stir, running, lit:window.__stirDbg().lit, armed:window.__stirDbg().armed}; return r; });   // Physics и сразу нажатие Stir 2 в той же задаче: P уже идёт — кнопки скрыты, нажатие не действует
-    const pP=await waitStatus(/^P done/, 120000); const bP2=await btns(); out.steps.duringP={st:dP, end:pP.s.slice(0,80), buttonsAfter:bP2};
-    C.hiddenDuringP=dP.running && dP.hid==='111' && !dP.afterClick.stir && dP.afterClick.running && dP.afterClick.lit.length===0 && dP.afterClick.armed.length===0 && pP.ok && vis(bP2)==='111' && lit(bP2)==='000';
+    // --- 5.03-exp: во время P кнопки доступны, нажатие накладывает эффект на идущую физику (Stop не нужен); отпустили — физика идёт дальше до покоя
+    const dP=await page.evaluate(()=>{ document.getElementById('play').click(); const b=()=>['stir1','stir2','stir3'].map(id=>{ const q=document.getElementById(id); return (q.hidden || q.disabled)? 1 : 0; }).join(''); const r={running, off:b(), round0:_spRound};
+      document.getElementById('stir2').click(); r.afterClick={stir:!!_stir, lit:window.__stirDbg().lit, round:_spRound}; return r; });   // Physics и сразу нажатие Stir 2 в той же задаче: P уже идёт — раунд стартует с её формы
+    const sP=await waitStatus(/^S \(Stir 2: /, 20000); await sleep(400); const stP=await page.evaluate(()=>({running, stir:!!_stir, ext:!!_rodExt, i:_sw? _sw.i : -1})); const bP1=await btns();
+    await page.click('#stir2'); const relP=await page.evaluate(()=>({stir:!!_stir, running, ext:!!_rodExt}));
+    const pP=await waitStatus(/^P done \(round \d+ after S\)/, 120000); const bP2=await btns(); out.steps.duringP={st:dP, round:sP.s.slice(0,80), mid:stP, released:relP, end:pP.s.slice(0,160), buttonsAfter:bP2};
+    C.stirOverRunningPhysics=dP.running && dP.off==='000' && dP.afterClick.stir && dP.afterClick.lit.join()==='2' && dP.afterClick.round===dP.round0+1 && sP.ok && stP.running && stP.stir && stP.ext && stP.i>0 && lit(bP1)==='010' &&
+      !relP.stir && !relP.ext && pP.ok && /\(Stir 2\) released \(\d+ steps\)/.test(pP.s) && vis(bP2)==='111' && lit(bP2)==='000';
     // --- груши без фонового самоотталкивания (bg 0): статус без «on self-repulsion», сила груш включена; Stop — отмена
     await setField('s2b', 0); await page.click('#stir2'); const sB=await waitStatus(/^S \(Stir 2: 4 pears\) · round \d+/, 20000);
     const stB=await page.evaluate(()=>({ext:!!_rodExt, mul:!!_rodMul, kind:_rpKind, pears:_sw? _sw.pears.length : -1})); await page.click('#play'); const sBc=await status(); await setField('s2b', 1);
@@ -124,13 +141,18 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     const stU=await page.evaluate(()=>({stir:!!_stir, running, mul:!!_rodMul, ext:!!_rodExt, E:normE()})); const bU=await btns();
     out.steps.stir3OnUnknot={knot:unk, physics:pU.s.slice(0,90), before:eU, status:sU.s, ms:sU.ms, steps:mU? +mU[2] : null, st:stU, buttons:bU};
     C.stir3EndsOnUntangledKnot=unk.isUnknot && pU.ok && eU.free===true && sU.ok && !!mU && +mU[2]<=200 && !stU.stir && !stU.running && !stU.mul && !stU.ext && stU.E<1.05 && lit(bU)==='000' && vis(bU)==='111';
+    // --- 5.03-exp: запятая в дробном поле вводит точку (раньше браузер её отбрасывал: «0,07» становилось 7 и упиралось в предел); стрелка ↑ шагает на 0.01, а не на единицу
+    await page.fill('#s2w', ''); await page.type('#s2w', '0,07'); await page.press('#s2w', 'Enter'); const comma=await page.evaluate(()=>({cfg:window.__stirCfg().s2w, val:document.getElementById('s2w').value}));
+    await page.focus('#s2w'); await page.press('#s2w', 'ArrowUp'); const arrow=await page.evaluate(()=>({cfg:window.__stirCfg().s2w, val:document.getElementById('s2w').value, step:document.getElementById('s2w').step}));
+    await page.focus('#s3a'); await page.press('#s3a', 'ArrowUp'); const arrowM=await page.evaluate(()=>window.__stirCfg().s3a); await page.evaluate(()=>document.activeElement && document.activeElement.blur()); await setField('s3a', 10000); await setField('s2w', 0.05);
+    out.steps.fieldKeys={comma, arrow, arrowM}; C.commaAndArrows=comma.cfg===0.07 && comma.val==='0.07' && Math.abs(arrow.cfg-0.08)<1e-12 && arrow.step==='0.01' && arrowM===11000;
     // --- изменённое значение переживает перезагрузку
     await setField('s2n', 6); await setField('s3a', 2500); await setField('s2w', 7);   // 7 — вне пределов: поле и значение встают на 0.5
     const beforeReload=await page.evaluate(()=>({cfg:window.__stirCfg(), s2w:document.getElementById('s2w').value, ls:JSON.parse(localStorage.getItem('knotEditorSettings')||'{}')}));
     await page.reload(); await page.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(600);
     const afterReload=await page.evaluate(F=>({cfg:window.__stirCfg(), vals:F.map(id=>document.getElementById(id).value), msN:document.getElementById('msN').value}), FIELDS);
     out.steps.reload={before:beforeReload, after:afterReload};
-    C.settingsSurviveReload=beforeReload.cfg.s2n===6 && beforeReload.cfg.s3a===2500 && beforeReload.cfg.s2w===0.5 && beforeReload.s2w==='0.5' && beforeReload.ls.s2n===6 && afterReload.cfg.s2n===6 && afterReload.cfg.s3a===2500 && afterReload.cfg.s2w===0.5 && afterReload.cfg.s2v===0.02 && afterReload.cfg.s3v===0.1 &&
+    C.settingsSurviveReload=beforeReload.cfg.s2n===6 && beforeReload.cfg.s3a===2500 && beforeReload.cfg.s2w===0.5 && beforeReload.s2w==='0.5' && beforeReload.ls.s2n===6 && beforeReload.ls.s2a===undefined && beforeReload.ls.s3l===undefined && afterReload.cfg.s2n===6 && afterReload.cfg.s3a===2500 && afterReload.cfg.s2w===0.5 && afterReload.cfg.s2v===0.02 && afterReload.cfg.s3v===0.1 &&
       afterReload.vals.join(',')==='6,10,0,0.5,0.02,1,40,3,2500,0.04,0.1,0,6' && afterReload.msN==='2';
     await page.evaluate(()=>{ try{ localStorage.removeItem('knotEditorSettings'); }catch(e){} });
   }catch(e){ out.error=String(e && e.stack || e).slice(0,1500); try{ await page.screenshot({path:path.join(DIR, 'fail.png')}); }catch(_){} }
@@ -139,7 +161,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
   const errs=log.console.filter(m=>m.type==='error'), teleFail=log.failed.filter(u=>/127\.0\.0\.1:8742\/save-telemetry/.test(u)).length, teleErr=errs.filter(m=>/Failed to load resource: net::ERR_CONNECTION_REFUSED/.test(m.text)).length;
   out.errors={console:errs.length, telemetryServerRefused:teleErr, failedTelemetryRequests:teleFail, other:errs.filter(m=>!/Failed to load resource: net::ERR_CONNECTION_REFUSED/.test(m.text)), otherFailed:log.failed.filter(u=>!/127\.0\.0\.1:8742\/save-telemetry/.test(u)), warnings:log.console.filter(m=>m.type==='warning').length};
   out.log=log; C.noErrors=!out.error && log.pageErrors.length===0 && log.dialogs.length===0 && out.errors.other.length===0 && out.errors.otherFailed.length===0 && teleErr<=teleFail;
-  out.ok=Object.values(C).length>=19 && Object.values(C).every(Boolean);
+  out.ok=Object.values(C).length>=24 && Object.values(C).every(Boolean);
   await browser.close();
   console.log(JSON.stringify(out));
 })().catch(e=>{ console.error('SMOKE ERROR', e && e.stack || e); process.exit(1); });

@@ -1,6 +1,8 @@
 // 4.14 (стенд): ТРУДНЫЕ ТРИВИАЛЬНЫЕ УЗЛЫ ИЗ ЛИТЕРАТУРЫ. Диаграмма берётся из out/hard/<name>.json (pd2plink.py: Regina +
 // spherogram), строится в программе как замкнутая ломаная с проходами из PD-кода — без распознавания картинки.
 // HK_FILE=<json> [HK_RUN=1 — Physics и Stir до UK_STIR раз, критерий окружности как в unknot.js] [HK_PNG=<файл> — вид 2D
+// [HK_CALM=1 | '{json}' — включить сторож замирания 5.03-exp (на стенде он выключен; json — свои пороги: win, every, x, kkt); в tries[] — reason, sec, stepsP]
+// [HK_SEED=<целое> — зерно случайных чисел страницы на время прогона: два прогона с одним зерном идут по одной траектории]
 // [HK_AUTO=1 — нажать Stir один раз, дальше только автоповтор программы] [HK_STIRSET=2 | 1,3 … — какие кнопки Stir зажечь (по умолчанию Stir 1), HK_STIRCFG='{json}' — их отладочные параметры (s2n, s2a, …)]
 // (нужен KNOT_CANVAS=canvas2d.js)] [HK_SAVE=<json> — конечные 3D-точки] [HK_PROJ=<png> — проекция конечной 3D-формы] [UK_BUD, UK_STIR, UK_THICK/UK_REP/UK_BEND, UK_VERBOSE=1]
 (async ()=>{ const fs=__require('fs'), path=__require('path'), H=global.__H; window.__noAutoSave=true; window.__noWorkers=true; window.__noAutoThick=true;
@@ -66,12 +68,14 @@
     if(process.env.HK_START){ H.play(); if(H.running()) H.play(); const S0=JSON.parse(fs.readFileSync(process.env.HK_START,'utf8'));   // продолжить с сохранённой 3D-формы (HK_SAVE прежнего прогона)
       _setVertsFrom(S0.verts.map(v=>new THREE.Vector3(v[0],v[1],v[2]))); recenter(); _fromLift=true; _liftFromDiagram=false; out.startedFrom=process.env.HK_START; }
     if(process.env.HK_LIFTMULT) window.__liftMaxMult=+process.env.HK_LIFTMULT;   // стенд: предел роста числа вершин лифта (1 — без повторов)
-    if(process.env.HK_STIRCFG && window.__stirCfg) out.stirCfg=window.__stirCfg(JSON.parse(process.env.HK_STIRCFG));   // 5.01-exp: отладочные параметры Stir 2 / Stir 3 (те же, что в полях страницы)
+    if(process.env.HK_STIRCFG && window.__stirCfg) out.stirCfg=window.__stirCfg(JSON.parse(process.env.HK_STIRCFG));
+    if(process.env.HK_CALM && window.__calmCfg) out.calm=window.__calmCfg(Object.assign({on:true}, process.env.HK_CALM==='1'? {} : JSON.parse(process.env.HK_CALM)));   // 5.03-exp: сторож замирания (на стенде выключен) — включить: HK_CALM=1 или HK_CALM='{json}' (win, every, x, kkt)   // 5.01-exp: отладочные параметры Stir 2 / Stir 3 (те же, что в полях страницы)
+    if(process.env.HK_SEED){ let sd=+process.env.HK_SEED|0; Math.random=()=>{ sd=(Math.imul(sd,1103515245)+12345)&0x7fffffff; return sd/0x7fffffff; }; out.seed=+process.env.HK_SEED; }   // 5.03-exp: одно и то же случайное возмущение лифта (и старты объектов Stir) — для сравнения двух прогонов
     const t0=Date.now(); H.set({ms:1}); H.play(); out.tries=[]; let done=false; out.liftCheck=(typeof _liftCheck!=='undefined')? _liftCheck : null;   // 4.20: проверка лифта (mult, N, пересечения проекции, det)
     if(process.env.HK_LIFTDUMP){ fs.writeFileSync(process.env.HK_LIFTDUMP, JSON.stringify({name:J.name, N, L0, liftCheck:out.liftCheck, smooth:smooth.map(p=>[p.x,p.y]), crossings:crossings.map(c=>({x:c.x,y:c.y,sA:c.sA,sB:c.sB,over:c.over})), verts:verts.map(v=>[v.x,v.y,v.z])})); }
     for(let attempt=0; attempt<=NSTIR; attempt++){
-      let st=0, o=null; while(true){ o=H.step(200); st+=200; if(!o.running || st>=BUD) break; }
-      const r=roundness(); out.tries.push({at:attempt, steps:st, settled:!o.running, rad:r.rad, flat:r.flat, E:r.E, det3d:_detRobust(3)});
+      let st=0, o=null; const tA=Date.now(), sc0=stepCounter; while(true){ o=H.step(200); st+=200; if(!o.running || st>=BUD) break; }
+      const r=roundness(); out.tries.push({at:attempt, steps:st, settled:!o.running, rad:r.rad, flat:r.flat, E:r.E, det3d:_detRobust(3), stepsP:stepCounter, sec:+((Date.now()-tA)/1000).toFixed(1), reason:(typeof window.__knotRod==='function'? window.__knotRod().endReason : undefined), Efull:(typeof normE==='function'? +normE().toFixed(5) : undefined)});
       if(attempt>0 && typeof _stirNote==='string' && _stirNote) out.tries[out.tries.length-1].stir=_stirNote.replace(/^ · /,'');   // 5.01-exp: что сделал раунд S перед этой попыткой (методы, шаги) — слова статуса страницы
       if(VERB) console.error(J.name, JSON.stringify(out.tries[out.tries.length-1]));
       out.tries[out.tries.length-1].cross=crossPlane();
