@@ -27,7 +27,7 @@
   const per=vs=>{ let t=0; for(let i=0;i<vs.length;i++) t+=vs[i].distanceTo(vs[(i+1)%vs.length]); return t; };
   const clearNow=()=>lab? +lab.clearance(flat(verts), 3*thickCoef*(per(verts)/UNIT_DIV)*_thickFit).clear.toFixed(6) : null;
   const runEnd=(bud)=>{ let k=0; while(H.running() && k<bud){ H.step(20); k+=20; } return k; };
-  const fresh=(prep, ms, thick)=>{ H.el('clear').onclick(); if(H.running()) H.play(); H.setSlider('thick', thick); prep(); H.set({ms}); };
+  const fresh=(prep, ms, thick)=>{ H.el('clear').onclick(); if(H.running()) H.play(); H.setSlider('thick', thick); prep(); H.set({ms}); if(typeof _fatOn!=='undefined') _fatOn=false; };   // 5.04-exp: сглаживание толщины показа ведут кадры (раздел animate их вызывает и оставляет доводку включённой) — на стенде кадров нет, каждый случай начинает с правила
   const status=()=>H.dbg().status;
   const spy={r:NaN}; { const tg0=globalThis.tubeGeometryFor; globalThis.tubeGeometryFor=function(vs, mode, r){ if(vs===verts) spy.r=r; return tg0.apply(this, arguments); }; }   // радиус, которым нарисована трубка главного вида
   const drawn=()=>{ rebuildTube(true); return spy.r/(0.5*thickCoef*(per(verts)/UNIT_DIV)); };   // нарисованный диаметр в долях заданного (независимо от tubeRadius страницы)

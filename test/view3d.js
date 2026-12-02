@@ -4,6 +4,8 @@
 //  zoom   — подгонка кадра с сохранением ракурса сохраняет и зум пользователя; новый узел — вид по умолчанию;
 //  follow — слежение камеры: рост узла в 12 раз за 5 с — без рывков (шаг камеры за кадр ≤ 2.5 %), узел всё время в кадре; дрожание размера ±6 % — камера стоит;
 //           спад — лениво; в покое — точно по узлу; зум пользователя посреди слежения цел; после паузы в кадрах (скрытая вкладка) — без прыжка;
+//  glide  — толщина показа во времени: контакт прядей размыкается и смыкается за кадр — нить толстеет и худеет плавно, не выше жёсткого потолка; на кадре конца
+//           счёта толщина не прыгает, в покое доезжает до правила и встаёт точно; без кадров — ровно правило;
 //  fat    — наименьшая толщина показа: равна полному перебору пар (сетка не теряет ближних прядей), не тоньше настоящей, не толще четверти просвета
 //           и половины радиуса изгиба; толстая нить и VIEW.minR = 0 — без изменений; случайные ломаные;
 //  floor  — пол ниже узла на толщину показа и зазор в масштабе вида; сетка — из отрезков длиной в клетку;
@@ -16,7 +18,7 @@
   const camD=()=>camera.position.length(), V=()=>window.__viewCfg();
   function seeded(seed, fn){ const orig=Math.random; let sd=seed; Math.random=()=>{ sd=(Math.imul(sd,1103515245)+12345)&0x7fffffff; return sd/0x7fffffff; }; try{ return fn(); } finally{ Math.random=orig; } }
   const runEnd=(bud)=>{ let st=0; while(H.running() && st<(bud||400000)){ H.step(50); st+=50; } return st; };
-  const fresh=(thick)=>{ H.el('clear').onclick(); if(H.running()) H.play(); H.setSlider('thick', thick||5); };
+  const fresh=(thick)=>{ H.el('clear').onclick(); if(H.running()) H.play(); H.setSlider('thick', thick||5); _fatOn=false; };   // доводку толщины показа ведут только кадры: каждый раздел начинает без неё
 
   if(want('clip')){ fresh(1); const rows=[]; let ok=true;
     for(const R of [2.5, 5, 15.3, 66.2, 200, 1000]){ window.__knotSetVerts(ring(R, 906)); const v=V(), d=camD(), k=v.k, sc=keyLight.shadow.camera;
@@ -36,27 +38,32 @@
     window.__knotSetVerts(ring(7, 300)); res.fresh=+(camD()/V().fitD).toFixed(6); res.freshDir=+camera.position.clone().normalize().dot(new THREE.Vector3(0.32,0.30,1).normalize()).toFixed(9);
     C.zoom=res.fit0===1 && Math.abs(res.keep-0.4)<1e-6 && res.dirKept>1-1e-9 && Math.abs(res.keepBigger-0.4)<1e-6 && Math.abs(res.fitDGrew-3)<1e-3 && Math.abs(res.keepAspect-0.4)<1e-6 && res.dir2>1-1e-9 && res.fresh===1 && res.freshDir>1-1e-9; out.zoom=res; }
 
-  if(want('follow')){ fresh(5); const res={}; const DT=1000/60; let ts=1000;
-    const drive=(sec, Rf, live, hook)=>{ const n=Math.round(sec*60); let maxStep=0, maxFill=0, minFill=9, moved=0; const d00=camD();
-      for(let i=0;i<n;i++){ const R=Rf(i/60); setRing(R); running=live; ts+=DT; camFollow(ts); controls.update(); camClip(); if(hook) hook(i);
-        const d=camD(), q=Math.abs(d-(drive.prev||d))/(drive.prev||d); if(q>maxStep) maxStep=q; if(q>1e-9) moved++; drive.prev=d; const fill=R/(d/(V().fitD/V().viewR)); if(fill>maxFill) maxFill=fill; if(fill<minFill) minFill=fill; }
-      running=false; return {maxStep:+maxStep.toFixed(5), maxFill:+maxFill.toFixed(4), minFill:+minFill.toFixed(4), moved, d0:+d00.toFixed(3), d1:+camD().toFixed(3)}; };
+  if(want('follow')){ fresh(5); const res={}; const DT=1/60;
+    const drive=(sec, Rf, live, hook, dt)=>{ const h=dt||DT, n=Math.round(sec/h); let maxStep=0, maxFill=0, minFill=9, moved=0, lastMove=-1; const d00=camD();
+      for(let i=0;i<n;i++){ const R=Rf(i*h); setRing(R); running=live; fatFollow(h); camFollow(h); controls.update(); camClip(); if(hook) hook(i);
+        const d=camD(), q=Math.abs(d-(drive.prev||d))/(drive.prev||d); if(q>maxStep) maxStep=q; if(q>1e-9){ moved++; lastMove=i; } drive.prev=d; const fill=R/(d/(V().fitD/V().viewR)); if(fill>maxFill) maxFill=fill; if(fill<minFill) minFill=fill; }
+      running=false; return {maxStep:+maxStep.toFixed(5), maxFill:+maxFill.toFixed(4), minFill:+minFill.toFixed(4), moved, stillFor:+((n-1-lastMove)*h).toFixed(2), d0:+d00.toFixed(3), d1:+camD().toFixed(3), fillEnd:+(Rf((n-1)*h)/V().viewR).toFixed(4)}; };
     window.__knotSetVerts(ring(5, 400)); drive.prev=camD();
     res.grow=drive(5, t=>5*Math.pow(12, t/5), true);                      // рост в 12 раз за 5 с (распутывание в кольцо)
     res.rest1=drive(3, t=>60, false); res.rest1.exact=+(camD()/fitDist(60)).toFixed(6);
     res.flap=drive(5, t=>60*(1-0.03+0.03*Math.cos(9*t)), true);          // размер дрожит на 6 % ниже кадра — камера стоит
     res.shrink=drive(4, t=>60*Math.pow(0.5, Math.min(1, t/2)), true);     // спад вдвое за 2 с — камера идёт лениво, без рывков
-    res.rest2=drive(8, t=>30, false); res.rest2.exact=+(camD()/fitDist(30)).toFixed(6);
+    res.settle=drive(12, t=>30, true);                                    // узел стоит, счёт идёт: кадр доходит до 94 % заполнения и останавливается (мёртвая зона с гистерезисом)
+    res.rest2=drive(3, t=>30, false); res.rest2.exact=+(camD()/fitDist(30)).toFixed(6);
     let zq=null; res.zoomMid=drive(3, t=>30*Math.pow(2, t/3), true, i=>{ if(i===40){ camera.position.multiplyScalar(0.5); drive.prev=camD(); } if(i===179) zq=camD()/V().fitD; }); res.zoomMid.ratio=+zq.toFixed(6);
-    fitCamera(false); drive.prev=camD();
-    { setRing(60); running=true; ts+=60000; camFollow(ts); const q1=camD()/drive.prev; running=false; res.gap={firstStep:+q1.toFixed(4), viewR:+V().viewR.toFixed(3), viewT:+V().viewT.toFixed(3)}; fitCamera(false); }   // минута без кадров (скрытая вкладка), узел вырос вдвое: шаг как у одного кадра в 0.1 с, не прыжок
-    // новая попытка: форма сменилась скачком (другой лифт) — камера доезжает плавно, шаг за кадр ограничен
-    window.__knotSetVerts(ring(10, 400)); drive.prev=camD(); res.jumpUp=drive(2, t=>18, true); res.jumpDown=drive(6, t=>9, true); res.jumpDownRest=drive(3, t=>9, false); res.jumpDownRest.exact=+(camD()/fitDist(9)).toFixed(6);
-    C.follow=res.grow.maxStep<0.025 && res.grow.maxFill<1.3 && res.grow.d1>10*res.grow.d0 && Math.abs(res.rest1.exact-1)<1e-4 && res.flap.moved===0 && res.shrink.maxStep<0.012 && res.shrink.maxFill<=1.0001 && Math.abs(res.rest2.exact-1)<1e-4
-      && Math.abs(res.zoomMid.ratio-0.5)<1e-6 && res.gap.firstStep<1.5 && res.gap.viewT===60 && res.jumpUp.maxStep<0.07 && res.jumpDown.maxStep<0.012 && Math.abs(res.jumpDownRest.exact-1)<1e-4; out.follow=res; }
+    // минута без кадров (скрытая вкладка), счёт шёл, узел вырос вдвое: один шаг как у кадра в 0.1 с (треть разрыва), не прыжок; без потолка dt шаг был бы ×2
+    { window.__knotSetVerts(ring(30, 400)); const d0=camD(); setRing(60); running=true; fatFollow(60); camFollow(60); const q1=camD()/d0; running=false; res.gap={firstStep:+q1.toFixed(4), viewR:+V().viewR.toFixed(3), viewT:+V().viewT.toFixed(3)}; }
+    // новая попытка: форма подменена скачком (другой лифт) — вверх и вниз кадр доезжает плавно и быстро, шаг за кадр ограничен
+    window.__knotSetVerts(ring(10, 400)); drive.prev=camD(); res.jumpUp=drive(2, t=>18, true); res.jumpDown=drive(2, t=>9, true); res.jumpDownRest=drive(3, t=>9, false); res.jumpDownRest.exact=+(camD()/fitDist(9)).toFixed(6);
+    // покой при 5 кадрах/с (программная отрисовка): доводка по настоящему времени — точный кадр за 2.4 с (при потолке шага 0.1 с было бы вдвое дольше)
+    window.__knotSetVerts(ring(20, 400)); drive.prev=camD(); drive(2, t=>20+3*t, true); res.slow=drive(2.4, t=>23, false, null, 0.2); res.slow.exact=+(camD()/fitDist(23)).toFixed(6);
+    C.follow=res.grow.maxStep<0.025 && res.grow.maxFill<1.3 && res.grow.d1>10*res.grow.d0 && Math.abs(res.rest1.exact-1)<1e-4 && res.flap.moved===0 && res.shrink.maxStep<0.012 && res.shrink.maxFill<=1.0001
+      && Math.abs(res.settle.fillEnd-0.94)<0.005 && res.settle.stillFor>3 && res.settle.maxStep<0.004 && Math.abs(res.rest2.exact-1)<1e-4
+      && Math.abs(res.zoomMid.ratio-0.5)<1e-6 && res.gap.firstStep>1.2 && res.gap.firstStep<1.5 && res.gap.viewT===60 && res.jumpUp.maxStep<0.07 && res.jumpDown.maxStep<0.045 && Math.abs(res.jumpDown.fillEnd-0.94)<0.01
+      && Math.abs(res.jumpDownRest.exact-1)<1e-4 && Math.abs(res.slow.exact-1)<1e-4; out.follow=res; }
 
   // полный перебор пар по тому же правилу, что в комментарии к fatRadius: предел по изгибу, затем просвет между отрезками, разнесёнными не меньше чем на m рёбер
-  function segD(a,b,c,d){ let best=Infinity; const K=64;   // независимо от segSegD2 страницы: частая выборка одного отрезка + точное расстояние точка–отрезок
+  function segD(a,b,c,d,KK){ let best=Infinity; const K=KK||64;   // независимо от segSegD2 страницы: частая выборка одного отрезка + точное расстояние точка–отрезок
     const pt=(p,q,r)=>{ const vx=r.x-q.x, vy=r.y-q.y, vz=r.z-q.z, wx=p.x-q.x, wy=p.y-q.y, wz=p.z-q.z, vv=vx*vx+vy*vy+vz*vz; let t=vv>0? (wx*vx+wy*vy+wz*vz)/vv : 0; t=Math.max(0, Math.min(1, t)); return Math.hypot(wx-t*vx, wy-t*vy, wz-t*vz); };
     for(let k=0;k<=K;k++){ const t=k/K, p={x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t, z:a.z+(b.z-a.z)*t}; const q=pt(p,c,d); if(q<best) best=q; const p2={x:c.x+(d.x-c.x)*t, y:c.y+(d.y-c.y)*t, z:c.z+(d.z-c.z)*t}; const q2=pt(p2,a,b); if(q2<best) best=q2; } return best; }
   function fatBrute(vs, rad, Rv, share){ const v=V(), wantR=share*Rv, n=vs.length; if(!(wantR>rad) || !(rad>0) || n<8) return {r:rad, why:'thick'};
@@ -78,7 +85,8 @@
     one('trefoil_rest_thick5', 5, ()=>{ H.clickPreset('trefoil'); H.set({ms:1}); seeded(5, ()=>{ H.play(); runEnd(); }); }, (r)=>r.got===r.phys);
     one('rand30_lift_thick1', 1, ()=>{ seeded(4343, ()=>{ let t=0; do{ randomKnot(30); }while(isUnknot && t++<30); }); });
     one('rand30_rest_thick1', 1, ()=>{ seeded(4343, ()=>{ let t=0; do{ randomKnot(30); }while(isUnknot && t++<30); }); H.set({ms:1}); seeded(6, ()=>{ H.play(); runEnd(); }); }, (r, b)=>r.got<=Math.max(r.phys, 0.2501*(b.clear||Infinity)));
-    one('rand30_swelling_thick1', 1, ()=>{ seeded(4343, ()=>{ let t=0; do{ randomKnot(30); }while(isUnknot && t++<30); }); H.set({ms:1}); seeded(6, ()=>{ H.play(); H.step(6); }); if(H.running()) H.play(); });
+    one('rand60_swelling_thick1', 1, ()=>{ seeded(4343, ()=>{ let t=0; do{ randomKnot(60); }while(isUnknot && t++<30); }); H.set({ms:1}); seeded(6, ()=>{ H.play(); H.step(1); }); res.swellInflate=+_inflate.toFixed(3); }, (r)=>_inflate<1 && r.why!=='thick' && r.x>1.05);   // посреди набухания (счёт идёт, _inflate < 1): нить рисуется тоньше заданной, и наименьшая толщина показа действует
+    if(H.running()) H.play();
     // сетка против полного перебора на случайных ломаных (узлы Фурье разной плотности, толщины и радиуса вида)
     let fz=0, fzBad=[], sd=77; const rnd=()=>{ sd=(Math.imul(sd,1103515245)+12345)&0x7fffffff; return sd/0x7fffffff; }; const whys={};
     for(let q=0;q<60;q++){ const n=12+Math.floor(rnd()*500), K=1+Math.floor(rnd()*6), A=[]; for(let k=0;k<K;k++) A.push([rnd()-0.5, rnd()-0.5, rnd()-0.5, rnd()*6.28, rnd()*6.28, rnd()*6.28, 1+Math.floor(rnd()*5)]);
@@ -86,9 +94,38 @@
       const Rv=viewRadius(vs)*(0.6+rnd()), share=0.002+0.02*rnd(), rad=share*Rv*Math.pow(10, -2.2*rnd()), g=fatRadius(vs, rad, Rv, share), b=fatBrute(vs, rad, Rv, share); fz++; whys[b.why]=(whys[b.why]||0)+1;
       if(!(Math.abs(g-b.r)<=2e-3*b.r) || g<rad) fzBad.push({q, n, g, b:b.r, why:b.why}); }
     res.fuzz={n:fz, bad:fzBad.slice(0,5), whys};
+    // segSegD2 страницы против независимого расстояния (segD: частая выборка + точка–отрезок) на случайных парах отрезков, включая параллельные, вырожденные и пары «конец–конец»
+    let sgBad=0, sgMax=0; for(let q=0;q<4000;q++){ const P=()=>new THREE.Vector3(rnd()*2-1, rnd()*2-1, rnd()*2-1), a=P(), b=P(), c=P(), d=P(); const mode=q%8;
+      if(mode===1){ d.copy(c).add(b.clone().sub(a).multiplyScalar(0.3+rnd())); } if(mode===2){ b.copy(a); } if(mode===3){ c.copy(b).addScaledVector(P(), 0.05); d.copy(c).addScaledVector(b.clone().sub(a), 1+rnd()); } if(mode===4){ d.copy(c).addScaledVector(P(), 1e-3); }
+      const g=Math.sqrt(segSegD2(a.x,a.y,a.z, b.x,b.y,b.z, c.x,c.y,c.z, d.x,d.y,d.z)), e=segD(a,b,c,d,400), err=Math.abs(g-e); if(err>sgMax) sgMax=err; if(err>6e-3 || g>e+1e-9) sgBad++; }   // выборка через 1/400 отрезка (длина до 3.5): её наименьшее расстояние не меньше настоящего и не больше его на шаг выборки
+    res.segSeg={n:4000, bad:sgBad, maxErr:+sgMax.toExponential(2)};
     // выключатель и окно попытки
     fresh(1); window.__knotSetVerts(ring(66.2, 906)); window.__viewCfg({minR:0}); rebuildTube(true); res.off=+tubeMesh.geometry.parameters.radius.toFixed(6); res.phys=+tubeRadius.toFixed(6); window.__viewCfg({minR:v0.minR}); rebuildTube(true); res.on=+tubeMesh.geometry.parameters.radius.toFixed(6);
-    C.fat=ok && fz===60 && fzBad.length===0 && (whys.clear||0)>=5 && (whys.free||0)>=5 && res.off===res.phys && res.on>2*res.phys; out.fat=res; }
+    C.fat=ok && fz===60 && fzBad.length===0 && (whys.clear||0)>=5 && (whys.free||0)>=5 && sgBad===0 && res.off===res.phys && res.on>2*res.phys; out.fat=res; }
+
+  if(want('glide')){ fresh(1); const res={}, DT=1/60, v0=V(), R0=20;
+    // кольцо радиуса 20 при Thick. 1 (настоящий радиус нити ρ = L/6000) и оно же с «талией»: две пряди сведены на 6ρ — тесный контакт «3 диаметра»
+    window.__knotSetVerts(ring(R0, 600)); const rho=tubeRadius, CON=6*rho;
+    const shape=(gap, R)=>{ const RR=R||R0, b=(gap>0)? Math.max(0, 1-gap/(2*RR)) : 0; for(let i=0;i<N;i++){ const a=2*Math.PI*i/N, x=RR*Math.cos(a), y=RR*Math.sin(a)*(1-b*Math.exp(-(x/6)*(x/6))); verts[i].set(x, y, 0); } };
+    const built=()=>tubeMesh.geometry.parameters.radius;
+    const run=(sec, gapOf, R)=>{ const n=Math.round(sec/DT); let up=0, dn=0, hi=0, lo=Infinity, first=null, prev=built(); for(let i=0;i<n;i++){ running=true; fatFollow(DT); shape(gapOf(i*DT), R); rebuildTube(); camFollow(DT);
+        const r=built(), q=r/prev-1; if(first===null) first=q; if(q>up) up=q; if(-q>dn) dn=-q; if(r>hi) hi=r; if(r<lo) lo=r; prev=r; } running=false; return {first:+first.toFixed(4), maxUp:+up.toFixed(4), maxDown:+dn.toFixed(4), hi:+(hi/rho).toFixed(4), lo:+(lo/rho).toFixed(4), end:+(built()/rho).toFixed(4)}; };
+    res.rho=+rho.toFixed(5); res.want=+(v0.minR*R0/rho).toFixed(4);
+    res.contact=run(2, t=>CON);                                   // стоим в контакте: правило — четверть просвета, ×1.5
+    res.open=run(4, t=>0);                                        // контакт разомкнулся за один кадр: правило прыгает до 0.35 % радиуса вида (×3.34) — нить толстеет плавно
+    res.close=run(2, t=>CON);                                     // пряди снова на 6ρ за один кадр: не выше жёсткого потолка (0.6 просвета) и плавно вниз
+    res.open2=run(4, t=>0);
+    res.approach=run(1.5, t=>CON*(1+ (t<0.2? (1-t/0.2)*6 : 0)));  // пряди сходятся с 42ρ до 6ρ за 0.2 с (как в счёте: несколько шагов ядра)
+    // конец счёта: радиус вида больше радиуса узла (мёртвая зона) — на кадре остановки толщина не прыгает, в покое доезжает до правила «по самому узлу» и встаёт точно
+    window.__knotSetVerts(ring(R0*1.12, 600)); run(0.5, t=>0, R0*1.12); res.before=run(5, t=>0, R0); const vr=V().viewR, b0=built();
+    shape(0, R0); running=false; rebuildTube(true); res.stopFrame={viewR:+vr.toFixed(3), step:+(built()/b0-1).toFixed(5), fatOn:V().fatOn};
+    { let up=0, dn=0, prev=built(), frames=0; for(let i=0;i<600 && (V().fatOn || V().viewR!==V().viewT);i++){ fatFollow(DT); camFollow(DT); const r=built(), q=r/prev-1; if(q>up) up=q; if(-q>dn) dn=-q; prev=r; frames++; }
+      const rule=fatRadius(verts, rho, viewRadius(), v0.minR); res.rest={frames, maxUp:+up.toFixed(4), maxDown:+dn.toFixed(4), exact:+(built()/rule).toFixed(9), fatOn:V().fatOn, viewExact:+(V().viewR/viewRadius()).toFixed(6)}; }
+    // без кадров (стенд, покой): ровно правило
+    window.__knotSetVerts(ring(R0, 600)); res.noFrames={fatOn:V().fatOn, exact:+(built()/fatRadius(verts, tubeRadius, viewRadius(), v0.minR)).toFixed(9)};
+    C.glide=Math.abs(res.contact.end-1.5)<0.02 && res.open.maxUp<0.04 && res.open.maxDown<1e-9 && Math.abs(res.open.end-res.want)<0.02*res.want && res.close.maxDown<0.06 && res.close.hi<=V().hard*6+1e-6 && res.close.maxUp<1e-9 && Math.abs(res.close.end-1.5)<0.02
+      && res.approach.maxDown<0.06 && res.approach.lo>=1.5-1e-6 && Math.abs(res.approach.end-1.5)<0.02 && res.before.lo>=1-1e-9 && Math.abs(res.stopFrame.step)<0.005 && res.stopFrame.fatOn===true && res.stopFrame.viewR>1.05*R0
+      && res.rest.frames<600 && res.rest.maxDown<0.03 && res.rest.maxUp<0.03 && res.rest.exact===1 && res.rest.fatOn===false && res.rest.viewExact===1 && res.noFrames.fatOn===false && res.noFrames.exact===1; out.glide=res; }
 
   if(want('floor')){ fresh(1); const res={}; window.__knotSetVerts(ring(66.2, 906)); rebuildTube(true); let minY=Infinity; for(const v of verts) if(v.y<minY) minY=v.y; const v=V();
     res.big={minY:+minY.toFixed(3), floorY:+floor.position.y.toFixed(3), gridY:+grid.position.y.toFixed(4), shown:+v.shown.toFixed(4), k:+v.k.toFixed(3)};
@@ -111,7 +148,10 @@
       w.camera.position.sub(tgt).multiplyScalar(0.5).add(tgt); msWinFit(w, true); const d2=w.camera.position.distanceTo(tgt); r0.zoomKept=+(d2/w.fitD).toFixed(6);
       const big=ring(80, w.verts.length).map(p=>new THREE.Vector3(p[0],p[1],p[2])); const keep=w.verts; w.verts=big; msWinFit(w, false); const d3=w.camera.position.distanceTo(w.controls? w.controls.target : new THREE.Vector3()); r0.big={d:+d3.toFixed(1), far:+w.camera.far.toFixed(1), near:+w.camera.near.toFixed(3), zoom:+(d3/w.fitD).toFixed(6)};
       w.verts=keep; msWinFit(w, true);
-      r0.ok=r0.far>=d+R && r0.near<=Math.max(d-R, 0.011*d) && w.camera.near>0 && Math.abs(fitD0-d)<1e-6*d && Math.abs(r0.zoomKept-0.5)<1e-6 && r0.big.far>=d3+80 && Math.abs(r0.big.zoom-0.5)<1e-6 && built>=phys-1e-12 && built<=Math.max(phys, V().winR*viewRadius(w.verts))+1e-12; if(!r0.ok) ok=false; rows.push(r0); }
+      { const tg=()=>w.controls? w.controls.target : new THREE.Vector3(), dA=w.camera.position.distanceTo(tg()); w.verts=keep.map(v=>v.clone().multiplyScalar(1.03)); msWinFit(w, false); r0.grow3pct=+(w.camera.position.distanceTo(tg())/dA).toFixed(5); w.verts=keep; msWinFit(w, true); }   // живое окно: радиус вырос на 3 % — камера отошла на 3 % (при пороге 6 % стояла бы)
+      { const small=Math.max(phys, V().winR*viewRadius(w.verts)); r0.smallExact=Math.abs(built-small)<1e-12; _msMax=w; msWinRetube(w); const big=w.mesh.geometry.parameters.radius; r0.maxExact=Math.abs(big-fatRadius(w.verts, phys, viewRadius(w.verts), V().minR))<1e-12; r0.maxOverSmall=+(big/small).toFixed(3);
+        _msMax=null; msWinRetube(w); r0.backExact=Math.abs(w.mesh.geometry.parameters.radius-small)<1e-12; }   // маленькое окно — не тоньше 1.1 % радиуса узла без пределов по просвету; раскрытое — правило главного вида
+      r0.ok=r0.far>=d+R && r0.near<=Math.max(d-R, 0.011*d) && w.camera.near>0 && Math.abs(fitD0-d)<1e-6*d && Math.abs(r0.grow3pct-1.03)<1e-3 && r0.smallExact && r0.maxExact && r0.backExact && r0.maxOverSmall<1 && Math.abs(r0.zoomKept-0.5)<1e-6 && r0.big.far>=d3+80 && Math.abs(r0.big.zoom-0.5)<1e-6 && built>=phys-1e-12 && built<=Math.max(phys, V().winR*viewRadius(w.verts))+1e-12; if(!r0.ok) ok=false; rows.push(r0); }
     C.win=ok && rows.length>=2; res.rows=rows; out.win=res; }
 
   if(want('length')){ const res={}; const len=()=>{ let L=0, mn=Infinity, mx=0; for(let i=0;i<N;i++){ const a=verts[i], b=verts[(i+1)%N], e=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z); L+=e; if(e<mn) mn=e; if(e>mx) mx=e; } return {L, mn, mx}; };
