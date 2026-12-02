@@ -318,7 +318,7 @@ input[type=color]::-moz-color-swatch{border:none;border-radius:50%}
   <!-- ================= LEFT: 2D drawing ================= -->
   <div id="left" class="pane">
     <div class="topbar">
-      <span class="paneTitle" id="editorTitle" style="text-transform:none">2D Editor <span id="appVer">5.03-exp</span></span>
+      <span class="paneTitle" id="editorTitle" style="text-transform:none">2D Editor <span id="appVer">5.04-exp</span></span>
       <button id="restoreLast" title="Restore the last drawing from telemetry">Last</button><button id="clear" class="ghost">Clear</button>
       <span class="seg" id="presets" title="Example knots">
         <button class="ex" data-knot="trefoil" title="Trefoil 3₁">3₁</button>
@@ -347,7 +347,7 @@ input[type=color]::-moz-color-swatch{border:none;border-radius:50%}
     <div class="topbar">
       <span class="paneTitle">3D View</span>
       <span class="chip" id="stressChip" title="Stress coloring: green — relaxed (ring curvature), red — strong bending">stress&nbsp;<span style="display:inline-block;width:44px;height:9px;border-radius:5px;vertical-align:-1px;background:linear-gradient(90deg,#2ec861,#d9cb32,#e0452e)"></span></span>
-      <span class="chip" title="Thread diameter, 1–10 (unit = 1/3000 of the thread length), as drawn. The thread cannot come closer to itself than 3 diameters (centre line to centre line)">Thick. <input type="range" id="thick" min="1" max="10" step="1" value="5"><b id="thickVal">5</b></span>
+      <span class="chip" title="Thread diameter, 1–10 (unit = 1/3000 of the thread length), as drawn (a very thin thread is drawn slightly thicker where there is room, so that it stays visible). The thread cannot come closer to itself than 3 diameters (centre line to centre line)">Thick. <input type="range" id="thick" min="1" max="10" step="1" value="5"><b id="thickVal">5</b></span>
       <span class="chip" title="Tight packing: the knot shrinks to near contact (held only by contact repulsion). A separate mode — NOT stiffness"><label style="cursor:pointer">Tight <input type="checkbox" id="tightChk"></label></span>
 
       <span class="chip" title="Number of tries (minimization attempts), 1–20: each try starts from the diagram with its own random heights of the knot parts; applies to the next run">Tries <input id="msN" type="number" min="1" max="20" value="5"></span>
@@ -7300,7 +7300,7 @@ window.__knotGradCheck=function(idxs){
    ЧАСТЬ D — THREE.JS СЦЕНА: трубка, пол, мягкая тень, материалы.
    ========================================================================== */
 const glCv=document.getElementById('gl');
-let renderer, scene, camera, controls, tubeMesh, tubeMat, floor, grid, knotGroup;
+let renderer, scene, camera, controls, tubeMesh, tubeMat, floor, grid, knotGroup, keyLight;
 let tubeColor='#5ad1c7', tubeRadius=0.10;
 const EMISSIVE_K=0.20;   // сила собственного свечения трубки (чтобы не исчезала)
 const FLOOR_Y=-4.2;
@@ -7339,7 +7339,7 @@ function initGL(){
   const s=10; key.shadow.camera.left=-s; key.shadow.camera.right=s;
   key.shadow.camera.top=s; key.shadow.camera.bottom=-s;
   key.shadow.bias=-0.0006;
-  scene.add(key);
+  scene.add(key); keyLight=key;   // 5.04-exp: свет и его теневая камера растут вместе с узлом (viewScale)
   const fill=new THREE.DirectionalLight('#bcd4ff',0.6);
   fill.position.set(-8,4,-3); scene.add(fill);
   // контровой свет сзади-снизу: подсвечивает тёмную сторону, узел не пропадает
@@ -7351,12 +7351,12 @@ function initGL(){
   // цвета материалов конвертируем в линейное пространство: renderer выводит в sRGB,
   // иначе тёмный пол «выцветает» в светло-серый
   const fmat=new THREE.MeshStandardMaterial({color:new THREE.Color(theme().glFloor).convertSRGBToLinear(),
-    roughness:0.95,metalness:0.0});
+    roughness:0.95,metalness:0.0, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:2});   // 5.04-exp: пол чуть отодвинут по глубине — линии сетки не мерцают на дальнем краю большого пола
   floor=new THREE.Mesh(fgeo,fmat);
   floor.rotation.x=-Math.PI/2; floor.position.y=FLOOR_Y;
   floor.receiveShadow=true;
   scene.add(floor);
-  grid=new THREE.GridHelper(120,120,
+  grid=floorGrid(120,120,
     new THREE.Color(theme().glGrid1).convertSRGBToLinear(),
     new THREE.Color(theme().glGrid2).convertSRGBToLinear());
   grid.position.y=FLOOR_Y+0.001; scene.add(grid);
@@ -7439,9 +7439,58 @@ function tubeGeometryFor(vs, lowRes, radius, into){   // трубка с кар�
   return geo;
 }
 function swellShown(infl, fit){ if(PHYS_ENGINE!=='rod') return 1; const f=(fit>0 && fit<1)? fit : 1, s=(infl<1)? infl : 1; return (f*s<1)? Math.max(0.12/f, s) : 1; }   // множитель к радиусу (доля посадки fit уже в нём): нарисованная нить — max(12 %, fit·набухание) заданной толщины; порог — только для отрисовки, учёт _thickFit не трогает (ревью: посадка ниже 12 % рисовалась волоском)   // 4.39-exp: пока нить набухает, она и рисуется тоньше — диаметр D·sEff/s (не тоньше 12 % заданного, иначе её не видно)
+/* НАИМЕНЬШАЯ ТОЛЩИНА ПОКАЗА (5.04-exp). Диаметр нити — Thick./3000 её длины, поэтому на распутанном кольце (радиус L/2π) нить при
+   Thick. 1 — тысячная радиуса: полпикселя на экране, а в окне попытки её не видно вовсе. Трубка рисуется не тоньше доли share радиуса
+   вида (≈1.6 пикселя в главном виде), НО только там, где для этого есть место: не толще cap (четверти) наименьшего расстояния между
+   прядями и capK (половины) наименьшего радиуса изгиба — утолщённые пряди не касаются и не сливаются (в тугом контакте 3 диаметра
+   это не больше ×1.5). Только отрисовка: ядро, Thick., запрет 3×D и tubeRadius не меняются. VIEW.minR = 0 — выключить. */
+let _fatHead=null, _fatNext=null, _fatMid=null;
+function segSegD2(ax,ay,az, bx,by,bz, cx,cy,cz, dx,dy,dz){   // квадрат расстояния между отрезками AB и CD
+  const ux=bx-ax, uy=by-ay, uz=bz-az, vx=dx-cx, vy=dy-cy, vz=dz-cz, wx=ax-cx, wy=ay-cy, wz=az-cz;
+  const a=ux*ux+uy*uy+uz*uz, e=vx*vx+vy*vy+vz*vz, f=vx*wx+vy*wy+vz*wz; let sN, tN;
+  if(a<=1e-30 && e<=1e-30){ sN=0; tN=0; }
+  else if(a<=1e-30){ sN=0; tN=Math.min(1, Math.max(0, f/e)); }
+  else{ const c=ux*wx+uy*wy+uz*wz;
+    if(e<=1e-30){ tN=0; sN=Math.min(1, Math.max(0, -c/a)); }
+    else{ const b=ux*vx+uy*vy+uz*vz, den=a*e-b*b; sN=(den>1e-30*a*e)? Math.min(1, Math.max(0, (b*f-c*e)/den)) : 0; tN=(b*sN+f)/e;
+      if(tN<0){ tN=0; sN=Math.min(1, Math.max(0, -c/a)); } else if(tN>1){ tN=1; sN=Math.min(1, Math.max(0, (b-c)/a)); } } }
+  const px=wx+sN*ux-tN*vx, py=wy+sN*uy-tN*vy, pz=wz+sN*uz-tN*vz; return px*px+py*py+pz*pz;
+}
+function fatRadius(vs, rad, Rv, share){   // радиус трубки для показа: rad — настоящий, Rv — радиус вида, share — наименьшая доля
+  const want=share*Rv, n=vs? vs.length : 0;
+  if(!(want>rad) || !(rad>0) || n<8) return rad;
+  let lmax=0, lsum=0, amin=Infinity;   // предел по изгибу: радиус изгиба ломаной в вершине ≈ ребро/угол поворота
+  { let p=vs[n-1], q=vs[0], ex=q.x-p.x, ey=q.y-p.y, ez=q.z-p.z, el=Math.sqrt(ex*ex+ey*ey+ez*ez);
+    for(let i=0;i<n;i++){ const r=vs[(i+1)%n], fx=r.x-q.x, fy=r.y-q.y, fz=r.z-q.z, fl=Math.sqrt(fx*fx+fy*fy+fz*fz);
+      const cxp=ey*fz-ez*fy, cyp=ez*fx-ex*fz, czp=ex*fy-ey*fx, th=Math.atan2(Math.sqrt(cxp*cxp+cyp*cyp+czp*czp), ex*fx+ey*fy+ez*fz);
+      if(th>1e-9){ const a=0.5*(el+fl)/th; if(a<amin) amin=a; }
+      lsum+=fl; if(fl>lmax) lmax=fl; q=r; ex=fx; ey=fy; ez=fz; el=fl; } }
+  let lim=Math.min(want, VIEW.capK*amin); if(!(lim>rad)) return rad;
+  // просвет: наименьшее расстояние между отрезками, разнесёнными вдоль нити не меньше чем на m рёбер (ближние соседи по нити — дело предела
+  // по изгибу), — ищется только ближе reach = lim/cap: сетка по серединам отрезков с ячейкой reach + ребро, 27 соседних ячеек
+  const reach=lim/VIEW.cap, l=lsum/n, m=1+Math.ceil(1.1*reach/Math.max(l, 1e-12)); if(2*m>n) return lim;
+  let H=64; while(H<2*n) H<<=1;
+  if(!_fatHead || _fatHead.length!==H) _fatHead=new Int32Array(H); if(!_fatNext || _fatNext.length<n){ _fatNext=new Int32Array(n); _fatMid=new Float64Array(3*n); }
+  const head=_fatHead, next=_fatNext, mid=_fatMid, g=reach+lmax, ig=1/g, pre2=g*g, stop2=(rad/VIEW.cap)*(rad/VIEW.cap); head.fill(-1);
+  const hash=(ix,iy,iz)=>((Math.imul(ix,73856093)^Math.imul(iy,19349663)^Math.imul(iz,83492791))>>>0)&(H-1);
+  for(let i=0;i<n;i++){ const a=vs[i], b=vs[(i+1)%n], mx=0.5*(a.x+b.x), my=0.5*(a.y+b.y), mz=0.5*(a.z+b.z); mid[3*i]=mx; mid[3*i+1]=my; mid[3*i+2]=mz;
+    const h=hash(Math.floor(mx*ig), Math.floor(my*ig), Math.floor(mz*ig)); next[i]=head[h]; head[h]=i; }
+  let c2=reach*reach;
+  for(let i=0;i<n;i++){ const mx=mid[3*i], my=mid[3*i+1], mz=mid[3*i+2], ix=Math.floor(mx*ig), iy=Math.floor(my*ig), iz=Math.floor(mz*ig), a=vs[i], b=vs[(i+1)%n];
+    for(let dx=-1;dx<=1;dx++) for(let dy=-1;dy<=1;dy++) for(let dz=-1;dz<=1;dz++){
+      for(let j=head[hash(ix+dx, iy+dy, iz+dz)]; j>=0; j=next[j]){ if(j<=i) continue; const sep=j-i; if(sep<m || n-sep<m) continue;
+        const ex=mid[3*j]-mx, ey=mid[3*j+1]-my, ez=mid[3*j+2]-mz; if(ex*ex+ey*ey+ez*ez>=pre2) continue;
+        const c=vs[j], d=vs[(j+1)%n], q2=segSegD2(a.x,a.y,a.z, b.x,b.y,b.z, c.x,c.y,c.z, d.x,d.y,d.z);
+        if(q2<c2){ c2=q2; if(c2<=stop2) return rad; } } } }
+  return Math.max(rad, Math.min(lim, VIEW.cap*Math.sqrt(c2)));
+}
+function mainTubeRadius(){   // радиус трубки главного вида: настоящий (с набуханием и посадкой) и не тоньше наименьшей толщины показа
+  const live=running || !!_stir || !!_par;   // в счёте — по радиусу вида (он идёт за узлом плавно, толщина не дёргается), в покое — по самому узлу: кадр доводится точно до него
+  return fatRadius(verts, tubeRadius*swellShown((_par && _par.preview)? _par.preview.inflate : ((_par || !_rod || _rodFor!==verts)? 1 : _inflate), _thickFit), (live && _viewR>0)? _viewR : viewRadius(), VIEW.minR); }
 function rebuildTube(full){
   if(!verts.length) return;
-  const geo=tubeGeometryFor(verts, (!full && (running || _par || _stir))? 'mid' : false, tubeRadius*swellShown((_par && _par.preview)? _par.preview.inflate : ((_par || !_rod || _rodFor!==verts)? 1 : _inflate), _thickFit), (tubeMesh && !full && (running || _par || _stir))? tubeMesh.geometry : null);   // набухание учитывается, только когда ядро принадлежит показанным вершинам (после паузы посреди набухания новый узел рисовался тоньше заданного — три ревью)   // во время счёта — облегчённая трубка (≈3× дешевле), в покое — полная
+  const rad=mainTubeRadius(); _tubeShown=rad;
+  const geo=tubeGeometryFor(verts, (!full && (running || _par || _stir))? 'mid' : false, rad, (tubeMesh && !full && (running || _par || _stir))? tubeMesh.geometry : null);   // набухание учитывается, только когда ядро принадлежит показанным вершинам (после паузы посреди набухания новый узел рисовался тоньше заданного — три ревью)   // во время счёта — облегчённая трубка (≈3× дешевле), в покое — полная
   if(tubeMesh){ if(tubeMesh.geometry!==geo){ tubeMesh.geometry.dispose(); tubeMesh.geometry=geo; } }
   else{
     tubeMesh=new THREE.Mesh(geo,tubeMat);
@@ -7489,7 +7538,7 @@ function msResultAdd(k, E, vs, note, thick){
     const key=new THREE.DirectionalLight('#ffffff',1.0); key.position.set(6,12,7); sc.add(key);
     const fill=new THREE.DirectionalLight('#bcd4ff',0.5); fill.position.set(-8,4,-3); sc.add(fill);
     const rim=new THREE.DirectionalLight('#9fe8df',0.4); rim.position.set(-4,-6,-8); sc.add(rim);
-    const mesh=new THREE.Mesh(tubeGeometryFor(w.verts, false, 0.5*thickCoef*unitLen()*w.thick*swellShown(1, w.thick)), tubeMat); sc.add(mesh);   // трубка окна — толщины этой попытки
+    const mesh=new THREE.Mesh(tubeGeometryFor(w.verts, false, fatRadius(w.verts, 0.5*thickCoef*unitLen()*w.thick*swellShown(1, w.thick), viewRadius(w.verts), VIEW.winR)), tubeMat); sc.add(mesh);   // трубка окна — толщины этой попытки
     const cam=new THREE.PerspectiveCamera(45,1,0.1,200);
     let R=0; for(const v of w.verts) R=Math.max(R, v.length()); R=Math.max(R,2);
     const dist=R/Math.tan(cam.fov*Math.PI/360)*1.2+R*0.6;
@@ -7508,27 +7557,31 @@ function msResultAdd(k, E, vs, note, thick){
   return w;
 }
 function msWinFit(w, force){   // КАДРИРОВАНИЕ ОКНА ПОПЫТКИ (2.25): камера следует за размером узла.
-  // Было: расстояние подбиралось один раз при создании окна (по лифту). Узел в ходе счёта меняет
-  // размер в разы (тривиальный узел распрямляется в окружность радиуса L/2π), и в окне оставался
-  // виден только кусок нити. Теперь — то же правило, что у главного вида: пересчёт при изменении
-  // радиуса больше чем на 6 %, направление взгляда пользователя сохраняется.
+  // Было (2.25): пересчёт при изменении радиуса больше чем на 6 % — камера живого окна шла рывками и сбрасывала зум пользователя, а плоскости
+  // отсечения стояли на 0.1 и 200: кольцо радиуса больше 43 обрезалось (жалоба владельца, 5.04-exp). Теперь расстояние идёт за радиусом
+  // узла без порога (живое окно обновляется через кадр-два — вид непрерывен), направление взгляда и зум пользователя сохраняются
+  // (зум — отношение расстояния камеры к расстоянию «узел точно в кадре»), плоскости отсечения ставит msWinClip по расстоянию камеры.
   if(!w || !w.camera || !w.verts || !w.verts.length) return;
   const cam=w.camera, n=w.verts.length, c=new THREE.Vector3();
   for(const v of w.verts) c.add(v); c.multiplyScalar(1/n);
   let R=0; for(const v of w.verts) R=Math.max(R, v.distanceTo(c)); R=Math.max(R,2);
-  if(!force && w.fitR>0 && Math.abs(R-w.fitR)/w.fitR<=0.06) return;
+  if(!force && w.fitR>0 && Math.abs(R-w.fitR)<=1e-3*w.fitR) return;
   w.fitR=R;
   let aspect=cam.aspect||1;                       // пропорция окна: при раскрытии/сворачивании и смене размера панели меняется в разы
   try{ if(w.view){ const r=w.view.getBoundingClientRect(); if(r.width>2 && r.height>2) aspect=r.width/r.height; } }catch(e){}
+  const tgt=w.controls? w.controls.target : c;
+  let dir=cam.position.clone().sub(tgt), zoom=1; { const len=dir.length(); if(len<1e-3) dir.set(0.32,0.30,1); else if(w.fitD>0){ zoom=len/w.fitD; if(!(zoom>1e-3 && zoom<1e3)) zoom=1; } }
   cam.aspect=aspect; w.fitA=aspect;
   const fov=cam.fov*Math.PI/180, a=Math.max(0.1, aspect);
-  const dist=Math.max(R/Math.tan(fov/2), R/(Math.tan(fov/2)*a))*1.25 + R*0.6;
-  const tgt=w.controls? w.controls.target : c;
-  let dir=cam.position.clone().sub(tgt); if(dir.length()<1e-3) dir.set(0.32,0.30,1);
-  dir.normalize().multiplyScalar(dist);
+  const dist=Math.max(R/Math.tan(fov/2), R/(Math.tan(fov/2)*a))*1.25 + R*0.6; w.fitD=dist;
+  dir.normalize().multiplyScalar(dist*zoom);
   if(w.controls) w.controls.target.copy(c);
-  cam.position.set(c.x+dir.x, c.y+dir.y, c.z+dir.z); cam.lookAt(c); cam.updateProjectionMatrix();
+  cam.position.set(c.x+dir.x, c.y+dir.y, c.z+dir.z); cam.lookAt(c); msWinClip(w); cam.updateProjectionMatrix();
   if(w.controls) w.controls.update();
+}
+function msWinClip(w){   // плоскости отсечения камеры окна — по её расстоянию до узла и его радиусу (пола в окне нет)
+  const cam=w.camera, d=cam.position.distanceTo(w.controls? w.controls.target : new THREE.Vector3()), R=w.fitR>0? w.fitR : 2;
+  cam.near=Math.max(1e-3, Math.min(0.02*R, 0.01*d)); cam.far=d+3*R;
 }
 function msWinCap(w, text){   // пометка окна без результата («running» / «skipped» / «stopped» / «failed»); у окна с энергией подпись остаётся энергией
   if(!w) return; w.note=' · '+text; msWinCapSync(w);
@@ -7570,7 +7623,7 @@ function msWinRemove(w){   // убрать одно окно (например, 
 }
 function msWinUpdate(w, vs, E, note, thick){   // живое окно попытки (параллельный режим): новая форма и подпись (класс best — прежний; msMarkBest вызывают следом)
   if(!w) return; w.verts=vs.map(v=>v.clone()); w.E=E; w.note=note; if(thick>0) w.thick=thick;
-  try{ if(w.mesh){ w.mesh.geometry.dispose(); w.mesh.geometry=tubeGeometryFor(w.verts, false, 0.5*thickCoef*unitLen()*w.thick*swellShown(1, w.thick)); } msWinFit(w, true); }catch(e){}
+  try{ if(w.mesh){ w.mesh.geometry.dispose(); w.mesh.geometry=tubeGeometryFor(w.verts, false, fatRadius(w.verts, 0.5*thickCoef*unitLen()*w.thick*swellShown(1, w.thick), viewRadius(w.verts), VIEW.winR)); } msWinFit(w, true); }catch(e){}
   msWinCapSync(w);
 }
 function msSelect(w){   // ВЫБОР ОКНА (2.40, клик): главный вид показывает эту попытку — идущую (параллельно) — следит за её воркером до конца, законченную — её форму статично
@@ -7633,20 +7686,30 @@ function msRender(){
     renderer.setViewport(x,y,r.width,r.height); renderer.setScissor(sl-cr.left, cr.bottom-sb, sr-sl, sb-st);
     const asp=r.width/r.height;
     if(w.fitA && Math.abs(asp-w.fitA)/w.fitA>0.02) msWinFit(w, true);   // раскрыли/свернули окно или сменился размер панели — кадр заново
-    w.camera.aspect=asp; w.camera.updateProjectionMatrix(); w.controls.update();
+    w.controls.update(); msWinClip(w); w.camera.aspect=asp; w.camera.updateProjectionMatrix();   // 5.04-exp: зум колесом меняет расстояние — плоскости отсечения за ним
     renderer.render(w.scene, w.camera);
   }
   if(on){ renderer.setScissorTest(false); renderer.setViewport(0,0,cr.width,cr.height); renderer.setScissor(0,0,cr.width,cr.height); }
 }
 
+function floorGrid(size, div, c1, c2){   // сетка пола как THREE.GridHelper (осевые линии цвета c1, остальные c2), но каждая линия — из отрезков длиной в клетку.
+  // 5.04-exp: линия GridHelper — один отрезок через весь пол (120 клеток), оба конца далеко за кадром, часть за камерой; программный рендер
+  // (SwiftShader: браузер без видеокарты, безголовый Chromium стенда) такие линии терял — от сетки оставались дальние поперечные. Короткий
+  // отрезок либо целиком в кадре, либо отсекается у самой границы.
+  const h=size/2, st=size/div, n=(div+1)*div*2, pos=new Float32Array(n*6), col=new Float32Array(n*6); let o=0;
+  const put=(x1,z1,x2,z2,c)=>{ pos[o]=x1; pos[o+1]=0; pos[o+2]=z1; pos[o+3]=x2; pos[o+4]=0; pos[o+5]=z2; col[o]=c.r; col[o+1]=c.g; col[o+2]=c.b; col[o+3]=c.r; col[o+4]=c.g; col[o+5]=c.b; o+=6; };
+  for(let i=0;i<=div;i++){ const a=-h+i*st, c=(2*i===div)? c1 : c2; for(let j=0;j<div;j++){ const b=-h+j*st; put(b,a,b+st,a,c); put(a,b,a,b+st,c); } }
+  const g=new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos,3)); g.setAttribute('color', new THREE.BufferAttribute(col,3));
+  return new THREE.LineSegments(g, new THREE.LineBasicMaterial({vertexColors:true, toneMapped:false}));
+}
 function updateFloor(){
   // пол всегда чуть НИЖЕ самой низкой точки узла → узел никогда не уходит под пол,
   // но и не висит слишком высоко (размер узла в ходе релаксации меняется).
   if(!floor || !verts.length) return;
   let minY=Infinity; for(const v of verts) if(v.y<minY) minY=v.y;
-  const y=minY - tubeRadius - 0.35;
+  const k=_viewK>0? _viewK : 1, y=minY - Math.max(tubeRadius, _tubeShown) - 0.35*k;   // 5.04-exp: зазор до пола — в масштабе вида (у кольца радиусом 60 прежние 0.35 единицы — ничто)
   floor.position.y=y;
-  if(grid) grid.position.y=y+0.002;
+  if(grid) grid.position.y=y+0.002*k;
 }
 
 function onResize(){
@@ -7659,26 +7722,62 @@ function onResize(){
   fitCamera(true);                     // сохраняем ракурс, держим узел в центре
 }
 
-let _fitR=0;   // радиус узла при последнем кадрировании (для автоподгонки в animate)
+/* ВИД 3D ЗА РАЗМЕРОМ УЗЛА (5.04-exp). Жалоба владельца: «После Stir узел плохо визуализируется, масштабирование скачет в процессе».
+   Причины были две. (1) Всё в сцене было ПОСТОЯННОГО размера — дальняя плоскость камеры 200, пол и сетка 120×120, теневая камера ±10, —
+   а узел меняет размер в разы: тривиальный узел распрямляется в кольцо радиуса L/2π (у узла Хакена 66 единиц, камера отходит на 240),
+   и дальняя половина кольца обрезалась плоскостью отсечения, от пола оставалась заплатка. (2) Кадр подгонялся ПОРОГОМ: как только радиус
+   узла уходил на 6 %, камера прыгала на новое расстояние (до 20 рывков за 5 секунд счёта) и заодно сбрасывала зум пользователя.
+   Теперь: вся сцена — в масштабе вида (viewScale: пол, сетка, свет и тень; camClip: плоскости отсечения по расстоянию камеры);
+   камера следует за радиусом узла ПЛАВНО (camFollow: наружу — сразу, внутрь — лениво, с мёртвой зоной; в покое — точно по узлу) и только
+   умножением своего расстояния, так что поворот и зум пользователя сохраняются. Длину нити это не трогает: рёбра ядра нерастяжимы. */
+const VIEW={ att:0.25, rel:1.6, band:0.86, fill:0.94, rest:0.3,   // слежение: постоянные времени (с) подъёма, спада и доводки в покое; мёртвая зона (узел меньше кадра не более чем на 14 % — камера стоит); после спада узел занимает 94 % кадра
+  unit:5,                    // радиус узла, при котором сцена прежних размеров (пол 120, клетка 1, теневая камера ±10): всё растёт как _viewR/unit
+  minR:0.0035, cap:0.25, capK:0.5, winR:0.011 };   // наименьшая толщина показа: доля радиуса вида (главный вид; окно попытки), не толще cap просвета между прядями и capK радиуса изгиба (fatRadius)
+let _fitR=0;    // радиус узла при последнем кадрировании
+let _viewR=0, _viewT=0, _fitD=0, _camTs=0, _viewK=1, _tubeShown=0, _tubeChkR=0;   // радиус вида (сглаженный) и его цель; расстояние камеры «узел точно в кадре» для _viewR; масштаб сцены; радиус нарисованной трубки
+function fitDist(R, cam){ const c=cam||camera, fov=c.fov*Math.PI/180, aspect=Math.max(0.35, c.aspect||1); return Math.max(R/Math.tan(fov/2), R/(Math.tan(fov/2)*aspect))*1.25 + R*0.6; }
+function viewRadius(vs){ let R=0; for(const v of (vs||verts)){ const d=v.x*v.x+v.y*v.y+v.z*v.z; if(d>R) R=d; } return Math.max(Math.sqrt(R), 2); }   // камера смотрит в начало координат — радиус от него же (узел центрирован)
+function viewScale(){   // сцена в масштабе вида: пол и сетка (клетка k), ключевой свет и его теневая камера
+  const k=(_viewR>0? _viewR : VIEW.unit)/VIEW.unit; _viewK=k;
+  if(floor) floor.scale.set(k,k,1);
+  if(grid) grid.scale.set(k,1,k);
+  if(keyLight){ const c=keyLight.shadow.camera; keyLight.position.set(6*k,12*k,7*k); c.near=k; c.far=40*k; c.left=-10*k; c.right=10*k; c.top=10*k; c.bottom=-10*k; c.updateProjectionMatrix(); }
+  updateFloor(); camClip();
+}
+function camClip(){   // плоскости отсечения — по расстоянию камеры: дальняя достаёт до угла пола за узлом (пол 120k × 120k), ближняя не режет нить вблизи
+  if(!camera) return; const d=camera.position.length(), k=_viewK>0? _viewK : 1, nr=Math.max(1e-3, Math.min(0.1*k, 0.01*d)), fr=d+90*k;
+  if(Math.abs(nr-camera.near)>1e-3*camera.near || Math.abs(fr-camera.far)>1e-3*camera.far){ camera.near=nr; camera.far=fr; camera.updateProjectionMatrix(); }
+}
 function fitCamera(keepDir, dirOverride){
-  // авто-кадрирование: узел всегда целиком и по центру кадра (с учётом аспекта).
+  // кадрирование: узел целиком и по центру кадра (с учётом пропорций окна). keepDir — направление взгляда И зум пользователя сохраняются
+  // (зум — отношение расстояния камеры к расстоянию «узел точно в кадре»); без keepDir — вид по умолчанию.
   if(!verts.length) return;
-  let c=new THREE.Vector3(); verts.forEach(v=>c.add(v)); c.multiplyScalar(1/N);
-  let R=0; verts.forEach(v=>R=Math.max(R,v.distanceTo(c)));
-  R=Math.max(R,2);
-  _fitR=R;
-  const fov=camera.fov*Math.PI/180, aspect=Math.max(0.35,camera.aspect);
-  const distV=R/Math.tan(fov/2), distH=R/(Math.tan(fov/2)*aspect);
-  const dist=Math.max(distV,distH)*1.25 + R*0.6;
-  let dir;
+  const R=viewRadius();
+  let dir, zoom=1;
   if(dirOverride) dir=dirOverride.clone();
   else if(keepDir){ dir=camera.position.clone().sub(controls.target);
-    if(dir.length()<1e-3) dir.set(0.32,0.30,1); }
+    const len=dir.length(); if(len<1e-3) dir.set(0.32,0.30,1); else if(_fitD>0){ zoom=len/_fitD; if(!(zoom>1e-3 && zoom<1e3)) zoom=1; } }
   else dir=new THREE.Vector3(0.32,0.30,1);
-  dir.normalize().multiplyScalar(dist);
+  _fitR=_viewR=_viewT=R; _fitD=fitDist(R);
+  dir.normalize().multiplyScalar(_fitD*zoom);
   camera.position.set(dir.x, dir.y, dir.z);
   controls.target.set(0,0,0); controls.update();
+  viewScale();
 }
+function camFollow(ts){   // раз в кадр: радиус вида плавно идёт за радиусом узла, камера — умножением расстояния (поворот и зум пользователя целы)
+  if(!verts.length || !(_viewR>0) || !camera) return;
+  const now=(ts>0? ts : performance.now()); let dt=(_camTs>0? (now-_camTs)/1000 : 1/60); _camTs=now; if(!(dt>0)) return; if(dt>0.1) dt=0.1;
+  const R=viewRadius(), live=running || !!_stir || !!_par;
+  if(R>_viewT || !live) _viewT=R;                                                                   // вырос — цель сразу; в покое — точно по узлу
+  else if(R<VIEW.band*_viewT) _viewT+=(R/VIEW.fill-_viewT)*(1-Math.exp(-dt/VIEW.rel));              // заметно меньше кадра — лениво вниз; в мёртвой зоне камера стоит
+  const old=_viewR; let nv=old+(_viewT-old)*(1-Math.exp(-dt/(live? VIEW.att : VIEW.rest)));
+  if(Math.abs(nv-_viewT)<=1e-4*_viewT) nv=_viewT;
+  if(nv!==old){ const q=nv/old; _viewR=nv; _fitR=nv; _fitD*=q; camera.position.multiplyScalar(q); viewScale(); }
+  if(live) _tubeChkR=0;
+  else if(R!==_tubeChkR && tubeMesh && tubeMesh.geometry && tubeMesh.geometry.parameters){ _tubeChkR=R;   // покой, форма новая: трубка могла быть нарисована толщиной, посчитанной ещё в счёте (по радиусу вида), — сверить один раз и перестроить, если расходится
+    const need=mainTubeRadius(), have=tubeMesh.geometry.parameters.radius; if(have>0 && Math.abs(need-have)>0.02*have) rebuildTube(true); }
+}
+window.__viewCfg=(o)=>{ if(o) Object.assign(VIEW, o); return Object.assign({viewR:_viewR, viewT:_viewT, fitD:_fitD, k:_viewK, shown:_tubeShown, camD:camera? camera.position.length() : 0, near:camera? camera.near : 0, far:camera? camera.far : 0}, VIEW); };   // тест-люк: постоянные вида и его состояние
 
 // показать равновесную форму «анфас»: камера — вдоль нормали к плоскости узла
 // (минимальная ось ковариации; для трилистника это ось C3-симметрии) с лёгким
@@ -7892,17 +7991,13 @@ function animate(ts){
     const t0=performance.now();
     for(let k=0; _stir && k<6 && (k===0 || performance.now()-t0<STEP_BUDGET_MS); k++) stirStep();
     rebuildTube();
-    let R=0; for(const v of verts){ const d=v.length(); if(d>R) R=d; }
-    if(_fitR>0 && Math.abs(R-_fitR)/_fitR>0.06) fitCamera(true);
     if(_stir) setStatus(stirStatus());
   }
   if(_par){ parRender(); setStatus(runStatus()); }
   if((running || _pumpNew) && !_par && verts.length && pumpOK()){   // perf: шаги делает pumpTick; кадр рисует форму, если она новая (трубка — не чаще ≈100 раз в секунду: на дисплее 120 Гц и быстрее — через кадр)
     if(running) pumpKick();
     const tF=(ts>0? ts : performance.now());   // 4.42-exp: время кадра от rAF (ровная сетка vsync). По performance.now() начала обработчика, которое кусок насоса сдвигает на 1–10 мс, соседние кадры 60 Гц оказывались ближе порога, и каждый пятый кадр повторял старую трубку
-    if(_pumpNew && (!running || tF-_pumpDrawn>10)){ _pumpNew=false; _pumpDrawn=tF; if(running) rebuildTube();   // после конца счёта трубку уже перестроил stopPhysics
-      let R=0; for(const v of verts){ const d=v.length(); if(d>R) R=d; }
-      if(_fitR>0 && Math.abs(R-_fitR)/_fitR>0.06) fitCamera(true);   // 4.42-exp: и один раз после последнего шага (!running) — счёт кончается внутри pumpTick, и без этого прогон, завершённый в скрытой вкладке, оставался в кадре, подогнанном под форму на момент ухода, а лучший результат серии — в кадре последней попытки
+    if(_pumpNew && (!running || tF-_pumpDrawn>10)){ _pumpNew=false; _pumpDrawn=tF; if(running) rebuildTube();   // после конца счёта трубку уже перестроил stopPhysics; кадр за узлом ведёт camFollow ниже — каждый кадр, и в покое (прогон, завершённый в скрытой вкладке, доводится при возврате)
       if(running) setStatus(runStatus()); }
   } else
   if(running && !_par && verts.length){
@@ -7911,13 +8006,12 @@ function animate(ts){
     for(let k=0; running && (k<8 || PHYS_ENGINE==='rod') && (k===0 || performance.now()-t0<STEP_BUDGET_MS) && _rodStarts===st0; k++)   // 4.39-exp (rod): столько шагов, сколько помещается в бюджет кадра (шаг ядра короткий), без потолка 8
       relaxStep();                                   // телеметрию пишет сам relaxStep
     rebuildTube();
-    // узел в ходе релаксации меняет размер — держим его целиком в кадре
-    let R=0; for(const v of verts){ const d=v.length(); if(d>R) R=d; }
-    if(_fitR>0 && Math.abs(R-_fitR)/_fitR>0.06) fitCamera(true);
     if(running) setStatus(runStatus());   // relaxStep мог объявить равновесие
   }
   controls.target.set(0,0,0);          // центр вращения фиксирован в начале координат
+  camFollow(ts);                       // 5.04-exp: узел в ходе счёта меняет размер в разы — кадр идёт за ним плавно (было: рывок при каждом изменении радиуса на 6 %)
   controls.update();
+  camClip();                           // зум колесом меняет расстояние камеры — плоскости отсечения за ним
   renderer.render(scene,camera);
   msRender();                          // окна результатов попыток поверх главного вида
 }
@@ -8182,13 +8276,11 @@ function parInterp(a, now){   // промежуточное положение �
 function parRender(){
   if(!_par) return; const now=performance.now(); _parFrame++;
   const p=_par.preview; const a=p? _par.active.get(p.k) : null;
-  if(a && a.verts){ const f=parInterp(a, now); if(f){ const vs=_vertsFromFlat(f); verts=vs; N=vs.length; if(!_fx || _fx.length!==N) allocBuffers(); rebuildTube();
-    let R=0; for(const v of verts){ const d=v.length(); if(d>R) R=d; }
-    if(_fitR>0 && Math.abs(R-_fitR)/_fitR>0.06) fitCamera(true); } }
+  if(a && a.verts){ const f=parInterp(a, now); if(f){ const vs=_vertsFromFlat(f); verts=vs; N=vs.length; if(!_fx || _fx.length!==N) allocBuffers(); rebuildTube(); } }   // кадр за узлом ведёт camFollow (раз в кадр, animate)
   if(_parFrame%(_par.active.size<=4? 2 : 3)===0){       // живые окна — через 1–2 кадра, облегчённая трубка
     for(const [k,aa] of _par.active){ const w=(_par.jobs && _par.jobs[k] && _par.jobs[k].win) || _par.wins[k]; if(!w || !w.mesh || !aa.verts || w.hidden) continue;   // скрытые (под раскрытым окном) не перестраиваем
       const f=parInterp(aa, now); if(!f) continue; const vs=_vertsFromFlat(f);
-      try{ const g=tubeGeometryFor(vs, true, 0.5*thickCoef*unitLen()*(aa.thick>0? aa.thick : 1)*swellShown(aa.inflate, aa.thick), w.mesh.geometry); if(g!==w.mesh.geometry){ w.mesh.geometry.dispose(); w.mesh.geometry=g; } w.verts=vs; msWinFit(w, false); }catch(e){} } }
+      try{ const g=tubeGeometryFor(vs, true, fatRadius(vs, 0.5*thickCoef*unitLen()*(aa.thick>0? aa.thick : 1)*swellShown(aa.inflate, aa.thick), viewRadius(vs), VIEW.winR), w.mesh.geometry); if(g!==w.mesh.geometry){ w.mesh.geometry.dispose(); w.mesh.geometry=g; } w.verts=vs; msWinFit(w, false); }catch(e){} } }
   _par.dirty=false;
 }
 function parFinish(circleStop){
@@ -8764,10 +8856,10 @@ window.__knotProject=(k)=>projectLengths(k);
 // тест-люк: загрузить вершины (например, снапшот из телеметрии) как состояние
 window.__knotSetVerts=(arr)=>{ if(!arr||arr.length<8) return false; _liftFromDiagram=false;
   verts=arr.map(p=>new THREE.Vector3(p[0],p[1],p[2]));
-  N=verts.length; allocBuffers(); resampleEqualArc(); recenter();
-  rebuildTube(); fitCamera(false); return {N,L0:+L0.toFixed(5)}; };
+  N=verts.length; allocBuffers(); resampleEqualArc(); recenter(); updateGeomUnits();   // 5.04-exp: и радиус показа — по новой длине нити (раньше трубка оставалась толщины прежнего узла)
+  rebuildTube(); fitCamera(false); rebuildTube(); return {N,L0:+L0.toFixed(5)}; };
 // ВЕРСИЯ ИНТЕРФЕЙСА: X задаёт пользователь, Y растёт на 1 с каждой новой сборкой
-const APP_VER_MAJOR=5, APP_VER_MINOR=3;   // 5.03-exp (2026-12-02): строка статуса в две части — слова сверху, живые числа снизу моноширинным шрифтом в ячейках постоянной ширины (жалоба владельца: «конец её пляшет, невозможно читать»); кнопки Stir не прячутся, а гаснут, и действуют прямо во время Physics (слова владельца: «эффекты Stir накладываются поверх основной физики»); обходы раунда считаются по каждому методу — длина раунда не зависит от порядка нажатий; пустой раунд (двойной щелчок) — отмена; находки разбора 5.01-exp по интерфейсу (шаг стрелок и запятая в полях, фокус, узкое окно, настройки)   // 5.02-exp (2026-12-01): раунд Stir кончается, когда «тень» нити на плоскость не имеет самопересечений (идея владельца; до того один Stir 3 гонял волны по готовой окружности все шесть обходов); правки по независимому разбору 5.01-exp — порог «почти развязан» от Ê покоя (нет ложного «loosened the knot» после Stop посреди Physics), отмена раунда верёвочкой и сбоем ядра как Stop, автоповторы считаются от последнего нажатия, обходы и скорость посреди раунда меняют его длину, полный список пар груш при Z > 0; у Stir 3 поле bg (волны под самоотталкиванием); ядро: убавленная сила возвращается не с меньшего, чем 1/1024   // 5.01-exp (2026-12-01): три кнопки-защёлки Stir 1 / Stir 2 / Stir 3 — прежний Stir, «груши» (скользящие участки усиленного расталкивания поверх стандартного самоотталкивания нити) и несколько волн жёсткости в случайных направлениях со случайного старта; методы включаются и выключаются на ходу и складываются; временная полоса отладочных параметров (число, амплитуда, зона, ширина, скорость, обходы); ядро: внешняя сила, убавленная до нуля после отказов шагов, возвращается (раньше пропадала до конца раунда Stir)   // 5.00 (2026-12-01): новая физика (ядро ROD, сборки 4.21–4.42-exp) выходит на основной сайт; содержимое — 4.42-exp без суффикса, номер 5.00 задан пользователем   // 4.42-exp (2026-12-01): исправления по независимому разбору страницы 4.41-exp — (1) после конца счёта кадр делает заключительный проход (камера подгоняется и после прогона, законченного в скрытой вкладке, и в конце серии); (2) насос запускается там, где начался счёт, а не ближайшим кадром (счёт без кадров стартует сразу); (3) перерисовка трубки по метке времени кадра (ровно, без пропусков каждого пятого кадра); (4) длина куска расчёта между кадрами зависит от загрузки главного потока — при медленной отрисовке ядру достаётся не меньше трети времени (4.41 там была медленнее 4.40); (5) отменённый раунд Stir не считается и не запускается сам; радиус самоотталкивания пересчитывается при смене Thick. посреди Stir   // 4.41-exp (2026-12-01): скорость без изменения физики — (1) ядро ROD быстрее в 1.25–1.35 раза по времени процессора при побитово тех же траекториях (ядра решателя вынесены на верхний уровень, блоки предобуславливателя не пересчитываются зря, полосовые решения слиты; у ядра есть прогрев makeRod.prewarm()); (2) страница: расчёт идёт задачами между кадрами («насос»), а не одним куском в кадре — на быстрой графике шагов в секунду в 1.7–2.3 раза больше, скрытая вкладка продолжает считать; труба перестраивается на месте; после загрузки страницы ядро прогревается в простое браузера (первый счёт в главном потоке — Tries 1, страница с диска, Stir — уже на прогретом коде; серии в воркерах прогрев не помогает); (3) Stir: радиус самоотталкивания зависит от размера клубка (не меньше 0.3 радиуса инерции) — раскрытая петля с зацепом освобождается; Stop во время Stir работает   // 4.40-exp (2026-12-01): (1) Stir на ядре ROD — связка двух прежних приёмов: узкое окно жёсткости ×10⁴ медленно бежит по нити под временным самоотталкиванием нити (внешняя сила ядра rod.setExt, пары отсеиваются по сумме модулей разностей координат); узлу с det 1 — до трёх обходов и автоповтор раундов; этой связкой узел Хакена (141 пересечение) распутывается в окружность; (2) ядро после двух независимых проверок и двух кругов исправлений: замирание после смены толщины на ходу, «долг зазора» (преждевременный stalled посреди движения), покой «на полпути» у плотных узлов, зигзаг у покоя (сторож колебаний шага), ползучесть плотного зажима, цена повторного старта из покоя   // 4.39-exp (2026-11-30): физика построена заново — ядро ROD (makeRod): нерастяжимая нить, энергия только изгиба, без кручения и трения; жёсткий запрет самосближения ближе 3 диаметров (с близкими парами через предфильтр по координатам); нить набухает от тонкой до заданной толщины и распрямляется до покоя, который объявляет само ядро; отжиг, сторожа и ползунки Stiff./Repel. убраны; Stir — бегущее окно жёсткости на том же ядре; прежняя физика осталась только для стенда (PHYS=old)   // 4.38-exp (2026-10-07): ревизия методик (таблица в PROMPT-v2): P = жёсткая проволока + самоотталкивание, раздувание, отжиг с терпением (рекорд истинной энергии не улучшился на 0.5 % за 600 шагов или 5 с → отжиг обрывается), сторож замирания — проверка каждые 50 шагов, льгота после скачка 100 шагов (было 400), сторож по времени 5 с в браузере, утолщение ≤ 6 попыток (было 40); одна кнопка Stir = волна W1 (пузырь-грыжа и прочие S — только стенд); одиночная попытка в итоге тоже показывает Ê   // 4.37-exp (2026-10-07): стандартная энергия Ê = L·∫κ²ds/4π² = N·Σθ²/4π² (normE): 1 на окружности, > 4 у любого узла (Фари–Милнор), не зависит от ползунков, N и масштаба; показывается в статусе и окнах попыток и по ней выбирается лучшая попытка (физика и спуск — по-прежнему по полной энергии E_bend+E_rep)   // 4.36-exp (2026-10-07): строка статуса в едином формате для исследователя: «P (Physics) · round k after S · try i/K · NN% · phase m/3: opening contacts/annealing/settling с процентом фазы · E · min · N»; «S (Stir 1/2: …) · round k · push i/n · NN% · last push … · rope +NN% · N · E»; итог «P done (round k after S) · Min: …»   // 4.35-exp (2026-10-07): кнопки Stir 1 / Stir 2 действительно скрываются во время работы P и S (правило button[hidden]{display:none}: базовый display:inline-flex перебивал атрибут hidden, кнопки оставались видимыми и серыми)   // 4.34-exp (2026-10-06): радиус грыжи подбирается так, чтобы нить за толчок удлинялась не более чем вдвое (BUB.maxRope): иначе неудачный возврат оставлял N≈3700 и P замедлялся вчетверо (серия на Хакене не укладывалась в час); статус показывает радиус толчка   // 4.33-exp (2026-10-06): кнопки — Physics (зелёная) → Stop (красная) → Resume; при остановке и после финала рядом синие Stir 1 / Stir 2 (нить сжать обратно / оставить растянутой); настройки (Random, Tries, ползунки) запоминаются в localStorage   // 4.32-exp (2026-10-06): Stir «bubble» — радиальное раздувание пространства из точки в свободном промежутке (гомеоморфизм, тип сохраняется строго): шар опустошается полностью, нить растягивается; между пузырями P   // 4.31-exp (2026-10-05): правило «узел должен всегда двигаться»: растяжение нити только после принятого шага (иначе все шаги отвергались — Хакен стоял 46 с), S прекращается при замирании (1 % R за 400 шагов), замершая попытка P обрывается по окну 400 шагов вместо 1000   // 4.30-exp (2026-10-05): отжиг возвращён в P, замершая попытка обрывается в любой серии и фазе; нить растягивается во время S (+50 %, толщина трубки сохраняется), переключатель у кнопки: Stir 1 — после прохода сферы нить плавно сжимается обратно в P, Stir 2 — остаётся растянутой   // 4.29-exp (2026-10-05): по заданию — P только быстрое выпрямление (P_PLAIN: одна попытка, без отжига/волн/серии), S = жёсткая грыжа (HERN.hard: не сжимается, ждёт выталкивания, квадратичный штраф без насыщения) поверх той же физики   // 4.28-exp (2026-10-04): Stir по умолчанию — одна узкая волна жёсткости (W1: ширина 1/100 нити, ×10⁴, 0.1 вершины/шаг, один обход): в серии 12 раундов S→P на Хакене 5 из 8 прогонов дошли до ≤5 пересечений, контроль 4.20 — 0 из 8, грыжи и combo — 0   // 4.27-exp (2026-10-04): сторож движения перенесён с S на P (замершая попытка серии после S обрывается в любой фазе), S трансформирует в полную силу (f=10), строка статуса называет процесс и фазу: «Stir (S): …· NN%», «Physics (P) · opening contacts/annealing/settling · NN%»   // 4.26-exp (2026-10-04): Stir «combo» — грыжи и волны жёсткости одновременно из равноудалённых точек с чередованием направлений (HERN.altDir/phase, SWAVE.phase); грыжа 1.5 ширины узла, жёсткость максимальная   // 4.25-exp (2026-10-04): Stir «stiff waves» — бегущие узкие окна очень высокой жёсткости (SWAVE: M, width, waves, dir, speed), грыжи отвергнуты по итогам серии 4.24   // 4.24-exp (2026-10-04): лаборатория грыж — до K одновременных грыж (HERN.balls) со случайными направлениями (randDir) и скоростями (speed), волны жёсткости/отталкивания во время S (waves); стенд hernia.js, серия 100 прогонов узла Хакена (см. PROMPT-v2)   // 4.23-exp (2026-10-03): пресет или картинка во время S останавливают прогон грыжи (buildKnot3D: stopPhysics перед stirCancel) — иначе спуск шёл на новом узле с чужим _runDet под кнопкой «▶ Physics» и ложным «knot type changed» (второе ревью)   // 4.22-exp (2026-10-03): грыжа — диаметром в ширину всего 3D-узла (уточнение пользователя: «толщиной примерно с ширину всего 3d узла, не нити»), сфера стремится к полному размеру и уступает лишь там, где нить не пускает; Pause во время S снимает грыжу (кнопка была заблокирована, ветка недостижима — ревью), захват верёвочки в 2D тоже снимает S   // 4.21-exp (2026-10-03): Stir = алгоритм S «бегущая грыжа» (по заданию): невидимая сфера диаметром в ширину узла, закреплённая на нити, обходит узел 3 раза и выталкивает из себя чужие пряди при жёсткости/отталкивании с ползунков; затем стандартный P (серия с волнами); статус «S · hernia pass k/3 · NN%», «P · …»   // 4.14 (2026-09-20): импорт картинки с тонкими штрихами: если на рабочем размере (≤ 1000 px) кривая не сошлась (не замкнута, одинокие концы, несколько кусков), распознавание повторяется на полном размере (≤ 1600, как отдаёт ikLoadFile) и берётся лучший результат; потолок дальнего моста 3.5·medL; замыкание «open ends joined» — нижняя прядь под сплошными штрихами (пересечения известны, без белых кружков)   // 4.13 (2026-09-20): Repel ×2 — ползунок 1–10, физическое r = 2×ползунок, старт 5 (= прежние 10); импорт плотной диаграммы: ложные «разрывы пера» между концами РАЗНЫХ нижних прядей отсеиваются проверкой коллинеарности, плюс глобальное условие «одна замкнутая кривая» (_ikMergeCycles) — узел Хакена с картинки импортируется точно: 141 пересечение, det 1   // 4.12 (2026-09-20): кольца пересечений не слипаются: свыше 150 пересечений Random строит сетку вдвое плотнее (шаг 0.75 радиуса маркера, до 50×50), кольца и верёвочка мельчают по тесноте не более чем вдвое — каждое кольцо по своему соседу, верёвочка по медиане; клик и курсор берут ближайшее кольцо; волнистая кривая — запасной путь для низких окон с честным статусом   // 4.11 (2026-09-20): Random до 500 пересечений — выше 150 диаграмма строится волнистой кривой (сумма случайных гармоник), сетка столько на холст не вмещает   // 4.10 (2026-09-19): Stir «раздутие ×k» убран — замер показал, что за все 2100 шагов его расписания форма не меняется (радиус инерции 0.03 %, отпечаток формы 0.1 %): длина нити закреплена, энергия изгиба от масштаба не зависит, поэтому сжатие ядра просто выключало единственную силу, способную раздвинуть пряди. Вместо него Stir = разжатие тугих контактов: пары прядей с наименьшим зазором толкаются врозь колоколом вдоль нити, с прежними капами и сертификатами   // 4.9 (2026-09-19): жёсткость верёвочки под рукой зафиксирована на 8, ползунок Rigid. убран из панели 2D (пользователь выбрал значение и попросил убрать орган управления)   // 4.8 (2026-09-19): перетаскивание переписано как чистая геометрическая деформация: smooth[k] = base[k] + (курсор − точка захвата)·w[k], где w — колокол Гаусса по длине дуги от точки захвата, посчитанный один раз при захвате. Сумма гладких функций гладкая — ни острого угла у руки, ни «гармошки»; форма зависит только от положения курсора, а не от числа событий мыши   // 4.7 (2026-09-18): нижняя прядь у пересечения обрывается РОВНО и ВДОЛЬ верхней (круглый торец читался как обрубленная нитка): концевой участок куска плавно, кубикой, сводится к нормали верхней пряди, а ровный торец строится перпендикулярно последнему отрезку — то есть параллельно верхней пряди при любом угле пересечения   // 4.6 (2026-09-18): контактная отметина на срезе нижней пряди убрана (source-atop клал её и на тень верёвочки на бумаге — вдвое более широкую, и вместо тени выходил серый прямоугольник поперёк); перетаскивание: вязкость не действует там, где держит рука (точка обгоняла мышку, закрепление возвращало её — верёвочка ломалась углом ровно под рукой), на отпускании форма больше не меняется (ни «успокоения», ни пересборки сплайном — не было бы рывка), жёсткость по умолчанию 7   // 4.5 (2026-09-18): верёвочка в 2D без «чешуи» и швов — разрыв у пересечения не выстригается из готового рисунка, а РЕЖЕТСЯ сама кривая: каждый кусок рисуется ровно один раз (дважды положенные полупрозрачные слои давали чешую, ровные торцы дорисовки — тёмные волоски); рука тянет узел колоколом Гаусса (под рукой ход равен ходу мышки, вдали почти ноль) с ползунком жёсткости Rigid. 1–10   // 4.4 (2026-09-18): разрыв и кольцо у пересечения стали мелкими — «кто сверху» держится на тени верхней пряди; замкнутая диаграмма сразу в режиме редактирования: курсор-ладошка, узел берут рукой и тянут как верёвку (нерастяжимо, с упругостью и вязкостью), пересечения и выбранные проходы едут следом   // 4.3 (2026-09-18): верёвочка без «чешуи» — блик и притенение смещаются по НОРМАЛИ к кривой со стороны света, а не в одну сторону экрана; контактная тень — короткая отметина с затуханием на срезе нижней пряди, а не полоса вдоль всей верхней (она мазала соседние пряди тёмными штрихами); свивка убрана   // 4.2 (2026-09-18): картинку можно бросить прямо в поле 2D (кнопка Image переименована в Upload); линия в 2D — тонкая верёвочка: тень на бумаге, тёмная оплётка, светотень и блик, редкая свивка; пересечение режется ВДОЛЬ верхней пряди, и она кладёт контактную тень на срезы нижней   // 4.1 (2026-09-18): второй уровень порога включается только тогда, когда маска первого уровня не похожа на рисунок линией (мало чернил, короткая суммарная линия) — на фото с неровной чернильностью штриха бледные участки больше не теряются; зерно убирается медианой 3×3, а не средним (среднее затягивало узкие разрывы)   // 4.0 (2026-09-15): распознавание скетчей на бумаге — порог по второму уровню Оцу (у штриха есть тёмное ядро, у клетки, зерна и пятен нет), фон без сдвига у края кадра (рамка в морфологии, зеркало в сглаживании), чернильность по сглаженному 3×3 кадру, «упор» нижней пряди — по настоящему разрыву в маске, слияние вытянутого X при любом угле, мост длиннее привычного разрыва запрещён   // 3.9 (2026-09-15): пересечения картинки без видимого разрыва — белые кружки (проход не выбран), Physics недоступна до выбора всех; кнопка Stir — как Physics, но синяя   // 3.8 (2026-09-15): распознавание рисунка пером с двойным следом — «линза» и параллельная шпора в скелете, стык разрывов пера, без «ослабленных» мостов через весь рисунок, строгий второй проход для оставшихся концов   // 3.7 (2026-09-15): рекорд серии «липкий» — попытка с той же в показанных цифрах энергией рекорд не отбирает, зелёная рамка не перескакивает (betterRes, msMarkBest, parBest)   // 3.6 (2026-09-15): загруженная картинка не рисуется под диаграммой (подложка убрана: пятна и контуры штрихов фото в скетч узла не переносятся)   // 3.5 (2026-09-14): узел по фото — фон морфологическим закрытием/открытием на половинном разрешении (виньетка, тени, клетка тетради), полярность по толщине масок, гистерезис ≤2 px, удаление далёких соринок; ошибки — в стандартном окне сообщений (showError, репортёр)   // 3.4 (2026-09-14): узел по картинке — кнопка Image, перетаскивание и вставка; распознавание диаграммы (скелет, разрывы нижних прядей = над/под, X без разрыва — чередование), подложка-источник в 2D   // 3.3 (2026-09-14): рамки окон попыток — один жирный контур по краю окна (светлый — показанное, зелёный — лучшее, оба — зелёный сразу внутри светлого), заголовок окна 32px; чистка папки проекта (stir.html и лаборатория Stir удалены — в истории git, d31965b)   // 3.2 (2026-09-14): ядро пар energyGrad в WebAssembly (арена памяти, воркеры, JS-путь запасной — бит-в-бит)   // 3.1 (2026-09-14): Stir = раздутие ×k, лимит 250 пересечений, автотолщина, разделитель панелей, компактные органы управления, рамки окон   // 3.0 (2026-09-14): быстрое ядро (Верле, плоские массивы, Δc=3s), Stir «петли наружу» (веер + закрепления, фазы 1–3, N′), окна попыток (shown/best · Min, выбор кликом), без автопересчёта   // 2.39: fast-ядро релаксации (список Верле, плоское ядро расстояний, кэш прогонки, сканы зазоров по сетке) и TAIL_CUT=3; 2.40: Stir «петли наружу» (веер + пины, фазы 1–3, N′) из stir.html
+const APP_VER_MAJOR=5, APP_VER_MINOR=4;   // 5.04-exp (2026-12-02): вид 3D идёт за размером узла — плоскости отсечения камеры, пол, сетка и тень в масштабе узла (распутанное кольцо больше исходного клубка в разы: у узла Хакена дальнюю половину кольца отрезала дальняя плоскость камеры), кадр следует за узлом плавно и не сбрасывает зум пользователя (было: рывок при каждом изменении радиуса на 6 %), очень тонкая нить рисуется чуть толще там, где есть место. Физика не тронута. 5.03-exp (2026-12-02): строка статуса в две части — слова сверху, живые числа снизу моноширинным шрифтом в ячейках постоянной ширины (жалоба владельца: «конец её пляшет, невозможно читать»); кнопки Stir не прячутся, а гаснут, и действуют прямо во время Physics (слова владельца: «эффекты Stir накладываются поверх основной физики»); обходы раунда считаются по каждому методу — длина раунда не зависит от порядка нажатий; пустой раунд (двойной щелчок) — отмена; находки разбора 5.01-exp по интерфейсу (шаг стрелок и запятая в полях, фокус, узкое окно, настройки)   // 5.02-exp (2026-12-01): раунд Stir кончается, когда «тень» нити на плоскость не имеет самопересечений (идея владельца; до того один Stir 3 гонял волны по готовой окружности все шесть обходов); правки по независимому разбору 5.01-exp — порог «почти развязан» от Ê покоя (нет ложного «loosened the knot» после Stop посреди Physics), отмена раунда верёвочкой и сбоем ядра как Stop, автоповторы считаются от последнего нажатия, обходы и скорость посреди раунда меняют его длину, полный список пар груш при Z > 0; у Stir 3 поле bg (волны под самоотталкиванием); ядро: убавленная сила возвращается не с меньшего, чем 1/1024   // 5.01-exp (2026-12-01): три кнопки-защёлки Stir 1 / Stir 2 / Stir 3 — прежний Stir, «груши» (скользящие участки усиленного расталкивания поверх стандартного самоотталкивания нити) и несколько волн жёсткости в случайных направлениях со случайного старта; методы включаются и выключаются на ходу и складываются; временная полоса отладочных параметров (число, амплитуда, зона, ширина, скорость, обходы); ядро: внешняя сила, убавленная до нуля после отказов шагов, возвращается (раньше пропадала до конца раунда Stir)   // 5.00 (2026-12-01): новая физика (ядро ROD, сборки 4.21–4.42-exp) выходит на основной сайт; содержимое — 4.42-exp без суффикса, номер 5.00 задан пользователем   // 4.42-exp (2026-12-01): исправления по независимому разбору страницы 4.41-exp — (1) после конца счёта кадр делает заключительный проход (камера подгоняется и после прогона, законченного в скрытой вкладке, и в конце серии); (2) насос запускается там, где начался счёт, а не ближайшим кадром (счёт без кадров стартует сразу); (3) перерисовка трубки по метке времени кадра (ровно, без пропусков каждого пятого кадра); (4) длина куска расчёта между кадрами зависит от загрузки главного потока — при медленной отрисовке ядру достаётся не меньше трети времени (4.41 там была медленнее 4.40); (5) отменённый раунд Stir не считается и не запускается сам; радиус самоотталкивания пересчитывается при смене Thick. посреди Stir   // 4.41-exp (2026-12-01): скорость без изменения физики — (1) ядро ROD быстрее в 1.25–1.35 раза по времени процессора при побитово тех же траекториях (ядра решателя вынесены на верхний уровень, блоки предобуславливателя не пересчитываются зря, полосовые решения слиты; у ядра есть прогрев makeRod.prewarm()); (2) страница: расчёт идёт задачами между кадрами («насос»), а не одним куском в кадре — на быстрой графике шагов в секунду в 1.7–2.3 раза больше, скрытая вкладка продолжает считать; труба перестраивается на месте; после загрузки страницы ядро прогревается в простое браузера (первый счёт в главном потоке — Tries 1, страница с диска, Stir — уже на прогретом коде; серии в воркерах прогрев не помогает); (3) Stir: радиус самоотталкивания зависит от размера клубка (не меньше 0.3 радиуса инерции) — раскрытая петля с зацепом освобождается; Stop во время Stir работает   // 4.40-exp (2026-12-01): (1) Stir на ядре ROD — связка двух прежних приёмов: узкое окно жёсткости ×10⁴ медленно бежит по нити под временным самоотталкиванием нити (внешняя сила ядра rod.setExt, пары отсеиваются по сумме модулей разностей координат); узлу с det 1 — до трёх обходов и автоповтор раундов; этой связкой узел Хакена (141 пересечение) распутывается в окружность; (2) ядро после двух независимых проверок и двух кругов исправлений: замирание после смены толщины на ходу, «долг зазора» (преждевременный stalled посреди движения), покой «на полпути» у плотных узлов, зигзаг у покоя (сторож колебаний шага), ползучесть плотного зажима, цена повторного старта из покоя   // 4.39-exp (2026-11-30): физика построена заново — ядро ROD (makeRod): нерастяжимая нить, энергия только изгиба, без кручения и трения; жёсткий запрет самосближения ближе 3 диаметров (с близкими парами через предфильтр по координатам); нить набухает от тонкой до заданной толщины и распрямляется до покоя, который объявляет само ядро; отжиг, сторожа и ползунки Stiff./Repel. убраны; Stir — бегущее окно жёсткости на том же ядре; прежняя физика осталась только для стенда (PHYS=old)   // 4.38-exp (2026-10-07): ревизия методик (таблица в PROMPT-v2): P = жёсткая проволока + самоотталкивание, раздувание, отжиг с терпением (рекорд истинной энергии не улучшился на 0.5 % за 600 шагов или 5 с → отжиг обрывается), сторож замирания — проверка каждые 50 шагов, льгота после скачка 100 шагов (было 400), сторож по времени 5 с в браузере, утолщение ≤ 6 попыток (было 40); одна кнопка Stir = волна W1 (пузырь-грыжа и прочие S — только стенд); одиночная попытка в итоге тоже показывает Ê   // 4.37-exp (2026-10-07): стандартная энергия Ê = L·∫κ²ds/4π² = N·Σθ²/4π² (normE): 1 на окружности, > 4 у любого узла (Фари–Милнор), не зависит от ползунков, N и масштаба; показывается в статусе и окнах попыток и по ней выбирается лучшая попытка (физика и спуск — по-прежнему по полной энергии E_bend+E_rep)   // 4.36-exp (2026-10-07): строка статуса в едином формате для исследователя: «P (Physics) · round k after S · try i/K · NN% · phase m/3: opening contacts/annealing/settling с процентом фазы · E · min · N»; «S (Stir 1/2: …) · round k · push i/n · NN% · last push … · rope +NN% · N · E»; итог «P done (round k after S) · Min: …»   // 4.35-exp (2026-10-07): кнопки Stir 1 / Stir 2 действительно скрываются во время работы P и S (правило button[hidden]{display:none}: базовый display:inline-flex перебивал атрибут hidden, кнопки оставались видимыми и серыми)   // 4.34-exp (2026-10-06): радиус грыжи подбирается так, чтобы нить за толчок удлинялась не более чем вдвое (BUB.maxRope): иначе неудачный возврат оставлял N≈3700 и P замедлялся вчетверо (серия на Хакене не укладывалась в час); статус показывает радиус толчка   // 4.33-exp (2026-10-06): кнопки — Physics (зелёная) → Stop (красная) → Resume; при остановке и после финала рядом синие Stir 1 / Stir 2 (нить сжать обратно / оставить растянутой); настройки (Random, Tries, ползунки) запоминаются в localStorage   // 4.32-exp (2026-10-06): Stir «bubble» — радиальное раздувание пространства из точки в свободном промежутке (гомеоморфизм, тип сохраняется строго): шар опустошается полностью, нить растягивается; между пузырями P   // 4.31-exp (2026-10-05): правило «узел должен всегда двигаться»: растяжение нити только после принятого шага (иначе все шаги отвергались — Хакен стоял 46 с), S прекращается при замирании (1 % R за 400 шагов), замершая попытка P обрывается по окну 400 шагов вместо 1000   // 4.30-exp (2026-10-05): отжиг возвращён в P, замершая попытка обрывается в любой серии и фазе; нить растягивается во время S (+50 %, толщина трубки сохраняется), переключатель у кнопки: Stir 1 — после прохода сферы нить плавно сжимается обратно в P, Stir 2 — остаётся растянутой   // 4.29-exp (2026-10-05): по заданию — P только быстрое выпрямление (P_PLAIN: одна попытка, без отжига/волн/серии), S = жёсткая грыжа (HERN.hard: не сжимается, ждёт выталкивания, квадратичный штраф без насыщения) поверх той же физики   // 4.28-exp (2026-10-04): Stir по умолчанию — одна узкая волна жёсткости (W1: ширина 1/100 нити, ×10⁴, 0.1 вершины/шаг, один обход): в серии 12 раундов S→P на Хакене 5 из 8 прогонов дошли до ≤5 пересечений, контроль 4.20 — 0 из 8, грыжи и combo — 0   // 4.27-exp (2026-10-04): сторож движения перенесён с S на P (замершая попытка серии после S обрывается в любой фазе), S трансформирует в полную силу (f=10), строка статуса называет процесс и фазу: «Stir (S): …· NN%», «Physics (P) · opening contacts/annealing/settling · NN%»   // 4.26-exp (2026-10-04): Stir «combo» — грыжи и волны жёсткости одновременно из равноудалённых точек с чередованием направлений (HERN.altDir/phase, SWAVE.phase); грыжа 1.5 ширины узла, жёсткость максимальная   // 4.25-exp (2026-10-04): Stir «stiff waves» — бегущие узкие окна очень высокой жёсткости (SWAVE: M, width, waves, dir, speed), грыжи отвергнуты по итогам серии 4.24   // 4.24-exp (2026-10-04): лаборатория грыж — до K одновременных грыж (HERN.balls) со случайными направлениями (randDir) и скоростями (speed), волны жёсткости/отталкивания во время S (waves); стенд hernia.js, серия 100 прогонов узла Хакена (см. PROMPT-v2)   // 4.23-exp (2026-10-03): пресет или картинка во время S останавливают прогон грыжи (buildKnot3D: stopPhysics перед stirCancel) — иначе спуск шёл на новом узле с чужим _runDet под кнопкой «▶ Physics» и ложным «knot type changed» (второе ревью)   // 4.22-exp (2026-10-03): грыжа — диаметром в ширину всего 3D-узла (уточнение пользователя: «толщиной примерно с ширину всего 3d узла, не нити»), сфера стремится к полному размеру и уступает лишь там, где нить не пускает; Pause во время S снимает грыжу (кнопка была заблокирована, ветка недостижима — ревью), захват верёвочки в 2D тоже снимает S   // 4.21-exp (2026-10-03): Stir = алгоритм S «бегущая грыжа» (по заданию): невидимая сфера диаметром в ширину узла, закреплённая на нити, обходит узел 3 раза и выталкивает из себя чужие пряди при жёсткости/отталкивании с ползунков; затем стандартный P (серия с волнами); статус «S · hernia pass k/3 · NN%», «P · …»   // 4.14 (2026-09-20): импорт картинки с тонкими штрихами: если на рабочем размере (≤ 1000 px) кривая не сошлась (не замкнута, одинокие концы, несколько кусков), распознавание повторяется на полном размере (≤ 1600, как отдаёт ikLoadFile) и берётся лучший результат; потолок дальнего моста 3.5·medL; замыкание «open ends joined» — нижняя прядь под сплошными штрихами (пересечения известны, без белых кружков)   // 4.13 (2026-09-20): Repel ×2 — ползунок 1–10, физическое r = 2×ползунок, старт 5 (= прежние 10); импорт плотной диаграммы: ложные «разрывы пера» между концами РАЗНЫХ нижних прядей отсеиваются проверкой коллинеарности, плюс глобальное условие «одна замкнутая кривая» (_ikMergeCycles) — узел Хакена с картинки импортируется точно: 141 пересечение, det 1   // 4.12 (2026-09-20): кольца пересечений не слипаются: свыше 150 пересечений Random строит сетку вдвое плотнее (шаг 0.75 радиуса маркера, до 50×50), кольца и верёвочка мельчают по тесноте не более чем вдвое — каждое кольцо по своему соседу, верёвочка по медиане; клик и курсор берут ближайшее кольцо; волнистая кривая — запасной путь для низких окон с честным статусом   // 4.11 (2026-09-20): Random до 500 пересечений — выше 150 диаграмма строится волнистой кривой (сумма случайных гармоник), сетка столько на холст не вмещает   // 4.10 (2026-09-19): Stir «раздутие ×k» убран — замер показал, что за все 2100 шагов его расписания форма не меняется (радиус инерции 0.03 %, отпечаток формы 0.1 %): длина нити закреплена, энергия изгиба от масштаба не зависит, поэтому сжатие ядра просто выключало единственную силу, способную раздвинуть пряди. Вместо него Stir = разжатие тугих контактов: пары прядей с наименьшим зазором толкаются врозь колоколом вдоль нити, с прежними капами и сертификатами   // 4.9 (2026-09-19): жёсткость верёвочки под рукой зафиксирована на 8, ползунок Rigid. убран из панели 2D (пользователь выбрал значение и попросил убрать орган управления)   // 4.8 (2026-09-19): перетаскивание переписано как чистая геометрическая деформация: smooth[k] = base[k] + (курсор − точка захвата)·w[k], где w — колокол Гаусса по длине дуги от точки захвата, посчитанный один раз при захвате. Сумма гладких функций гладкая — ни острого угла у руки, ни «гармошки»; форма зависит только от положения курсора, а не от числа событий мыши   // 4.7 (2026-09-18): нижняя прядь у пересечения обрывается РОВНО и ВДОЛЬ верхней (круглый торец читался как обрубленная нитка): концевой участок куска плавно, кубикой, сводится к нормали верхней пряди, а ровный торец строится перпендикулярно последнему отрезку — то есть параллельно верхней пряди при любом угле пересечения   // 4.6 (2026-09-18): контактная отметина на срезе нижней пряди убрана (source-atop клал её и на тень верёвочки на бумаге — вдвое более широкую, и вместо тени выходил серый прямоугольник поперёк); перетаскивание: вязкость не действует там, где держит рука (точка обгоняла мышку, закрепление возвращало её — верёвочка ломалась углом ровно под рукой), на отпускании форма больше не меняется (ни «успокоения», ни пересборки сплайном — не было бы рывка), жёсткость по умолчанию 7   // 4.5 (2026-09-18): верёвочка в 2D без «чешуи» и швов — разрыв у пересечения не выстригается из готового рисунка, а РЕЖЕТСЯ сама кривая: каждый кусок рисуется ровно один раз (дважды положенные полупрозрачные слои давали чешую, ровные торцы дорисовки — тёмные волоски); рука тянет узел колоколом Гаусса (под рукой ход равен ходу мышки, вдали почти ноль) с ползунком жёсткости Rigid. 1–10   // 4.4 (2026-09-18): разрыв и кольцо у пересечения стали мелкими — «кто сверху» держится на тени верхней пряди; замкнутая диаграмма сразу в режиме редактирования: курсор-ладошка, узел берут рукой и тянут как верёвку (нерастяжимо, с упругостью и вязкостью), пересечения и выбранные проходы едут следом   // 4.3 (2026-09-18): верёвочка без «чешуи» — блик и притенение смещаются по НОРМАЛИ к кривой со стороны света, а не в одну сторону экрана; контактная тень — короткая отметина с затуханием на срезе нижней пряди, а не полоса вдоль всей верхней (она мазала соседние пряди тёмными штрихами); свивка убрана   // 4.2 (2026-09-18): картинку можно бросить прямо в поле 2D (кнопка Image переименована в Upload); линия в 2D — тонкая верёвочка: тень на бумаге, тёмная оплётка, светотень и блик, редкая свивка; пересечение режется ВДОЛЬ верхней пряди, и она кладёт контактную тень на срезы нижней   // 4.1 (2026-09-18): второй уровень порога включается только тогда, когда маска первого уровня не похожа на рисунок линией (мало чернил, короткая суммарная линия) — на фото с неровной чернильностью штриха бледные участки больше не теряются; зерно убирается медианой 3×3, а не средним (среднее затягивало узкие разрывы)   // 4.0 (2026-09-15): распознавание скетчей на бумаге — порог по второму уровню Оцу (у штриха есть тёмное ядро, у клетки, зерна и пятен нет), фон без сдвига у края кадра (рамка в морфологии, зеркало в сглаживании), чернильность по сглаженному 3×3 кадру, «упор» нижней пряди — по настоящему разрыву в маске, слияние вытянутого X при любом угле, мост длиннее привычного разрыва запрещён   // 3.9 (2026-09-15): пересечения картинки без видимого разрыва — белые кружки (проход не выбран), Physics недоступна до выбора всех; кнопка Stir — как Physics, но синяя   // 3.8 (2026-09-15): распознавание рисунка пером с двойным следом — «линза» и параллельная шпора в скелете, стык разрывов пера, без «ослабленных» мостов через весь рисунок, строгий второй проход для оставшихся концов   // 3.7 (2026-09-15): рекорд серии «липкий» — попытка с той же в показанных цифрах энергией рекорд не отбирает, зелёная рамка не перескакивает (betterRes, msMarkBest, parBest)   // 3.6 (2026-09-15): загруженная картинка не рисуется под диаграммой (подложка убрана: пятна и контуры штрихов фото в скетч узла не переносятся)   // 3.5 (2026-09-14): узел по фото — фон морфологическим закрытием/открытием на половинном разрешении (виньетка, тени, клетка тетради), полярность по толщине масок, гистерезис ≤2 px, удаление далёких соринок; ошибки — в стандартном окне сообщений (showError, репортёр)   // 3.4 (2026-09-14): узел по картинке — кнопка Image, перетаскивание и вставка; распознавание диаграммы (скелет, разрывы нижних прядей = над/под, X без разрыва — чередование), подложка-источник в 2D   // 3.3 (2026-09-14): рамки окон попыток — один жирный контур по краю окна (светлый — показанное, зелёный — лучшее, оба — зелёный сразу внутри светлого), заголовок окна 32px; чистка папки проекта (stir.html и лаборатория Stir удалены — в истории git, d31965b)   // 3.2 (2026-09-14): ядро пар energyGrad в WebAssembly (арена памяти, воркеры, JS-путь запасной — бит-в-бит)   // 3.1 (2026-09-14): Stir = раздутие ×k, лимит 250 пересечений, автотолщина, разделитель панелей, компактные органы управления, рамки окон   // 3.0 (2026-09-14): быстрое ядро (Верле, плоские массивы, Δc=3s), Stir «петли наружу» (веер + закрепления, фазы 1–3, N′), окна попыток (shown/best · Min, выбор кликом), без автопересчёта   // 2.39: fast-ядро релаксации (список Верле, плоское ядро расстояний, кэш прогонки, сканы зазоров по сетке) и TAIL_CUT=3; 2.40: Stir «петли наружу» (веер + пины, фазы 1–3, N′) из stir.html
 const APP_VER_TAG='-exp';   // в ветке exp (экспериментальный сайт spring-knot-exp.netlify.app и папка Knots-exp) здесь '-exp': тот же номер с суффиксом; при переносе в v3 суффикс снимается (просьба 2026-10-03)
 const APP_VERSION=APP_VER_MAJOR+'.'+(APP_VER_MINOR<10? '0' : '')+APP_VER_MINOR+APP_VER_TAG;   // 4.41, 5.00, 5.01, … — младшая часть всегда двумя цифрами (с 5.00; до того она и так была двузначной)
 window.__buildTag='v'+APP_VERSION;

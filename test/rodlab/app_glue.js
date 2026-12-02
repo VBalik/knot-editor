@@ -210,9 +210,14 @@
     checks.drawNewKnotFull=infl<1 && !D_.paused.running && Math.abs(D_.paused.drawn-Math.max(0.12, infl))<1e-3 && Math.abs(D_.afterPreset.drawn-1)<1e-9 && Math.abs(D_.afterSlider.drawn-1)<1e-9 && Math.abs(D_.afterClear.drawn-1)<1e-9;
     // порог 12 % заданной толщины — только для отрисовки: посадка ниже порога рисуется на пороге, учёт (tubeRadius, _thickFit) не меняется
     H.setSlider('thick', 5); fresh(()=>H.clickPreset('trefoil'), 1, 5); H.play(); runEnd(20000); const fit0=_thickFit; _thickFit=0.0335; updateGeomUnits();
+    // 5.04-exp: поверх порога 12 % действует «наименьшая толщина показа» (не тоньше 0.35 % радиуса вида там, где есть место) — правило 12 % меряем с выключенной (VIEW.minR = 0),
+    // а с включённой нить посадки 3.35 % рисуется ровно в 0.35 % радиуса вида (места хватает: узел расправлен при полной толщине) — и это снова только отрисовка
+    const vm=window.__viewCfg().minR; window.__viewCfg({minR:0});
     D_.floor={drawnThin:+drawn().toFixed(6), tubeRadiusFrac:+(tubeRadius/(0.5*thickCoef*(per(verts)/UNIT_DIV))).toFixed(6), mul:[swellShown(0.5,1), swellShown(0.05,1), +(0.03*swellShown(1,0.03)).toFixed(6), swellShown(1,0.76), swellShown(1,1), swellShown(0.5)]};
+    window.__viewCfg({minR:vm}); D_.floor.drawnThinShown=+drawn().toFixed(6); D_.floor.shownExpect=+(vm*viewRadius()/(0.5*thickCoef*(per(verts)/UNIT_DIV))).toFixed(6); D_.floor.tubeRadiusFracShown=+(tubeRadius/(0.5*thickCoef*(per(verts)/UNIT_DIV))).toFixed(6);
     _thickFit=fit0; updateGeomUnits(); D_.floor.drawnFull=+drawn().toFixed(6);
-    checks.drawFloorOnlyDrawing=Math.abs(D_.floor.drawnThin-0.12)<1e-9 && Math.abs(D_.floor.tubeRadiusFrac-0.0335)<1e-9 && D_.floor.mul.join()==='0.5,0.12,0.12,1,1,0.5' && Math.abs(D_.floor.drawnFull-1)<1e-9;
+    checks.drawFloorOnlyDrawing=Math.abs(D_.floor.drawnThin-0.12)<1e-9 && Math.abs(D_.floor.tubeRadiusFrac-0.0335)<1e-9 && D_.floor.mul.join()==='0.5,0.12,0.12,1,1,0.5' && Math.abs(D_.floor.drawnFull-1)<1e-9
+      && D_.floor.drawnThinShown>0.12 && D_.floor.drawnThinShown<1 && Math.abs(D_.floor.drawnThinShown-D_.floor.shownExpect)<1e-6 && Math.abs(D_.floor.tubeRadiusFracShown-0.0335)<1e-9;
     out.draw=D_; }
 
   out.oldEnergyCalls=(window.__knotRod().oldEnergyCalls||0)-calls0; checks.noOldEnergy=out.oldEnergyCalls===0;

@@ -6,6 +6,7 @@
 // Stir 3 (горят обе) → снова Stir 2 (горит только Stir 3) → Stir 3 (раунд кончается, P до «P done», кнопки не горят) → раунд до
 // собственного конца → Stop посреди раунда → отладочные поля есть, изменённое значение переживает перезагрузку (localStorage) →
 // нет ошибок консоли и страницы; снимки верхней панели с горящими кнопками (top_lit.png) и всего окна (full_lit.png), 1500×900.
+// 5.04-exp: вид 3D за размером узла — кольцо радиуса 66 (распутанный узел Хакена) видно целиком (ring66.png), кадр идёт за раздувающимся узлом и не сбрасывает зум (unknot_ring.png).
 'use strict';
 const path=require('path'), fs=require('fs');
 const { chromium }=require('playwright');
@@ -169,13 +170,43 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     C.settingsSurviveReload=beforeReload.cfg.s2n===6 && beforeReload.cfg.s3a===2500 && beforeReload.cfg.s2w===0.5 && beforeReload.s2w==='0.5' && beforeReload.ls.s2n===6 && beforeReload.ls.s2a===undefined && beforeReload.ls.s3l===undefined && afterReload.cfg.s2n===6 && afterReload.cfg.s3a===2500 && afterReload.cfg.s2w===0.5 && afterReload.cfg.s2v===0.02 && afterReload.cfg.s3v===0.1 &&
       afterReload.vals.join(',')==='6,10,0,0.5,0.02,1,40,3,2500,0.04,0.1,0,6' && afterReload.msN==='2';
     await page.evaluate(()=>{ try{ localStorage.removeItem('knotEditorSettings'); }catch(e){} });
+    // --- 5.04-exp: ВИД 3D ЗА РАЗМЕРОМ УЗЛА (жалоба владельца: «После Stir узел плохо визуализируется, масштабирование скачет в процессе»).
+    // (а) кольцо размером с распутанный узел Хакена (длина 416, радиус 66) при Thick. 1 видно ЦЕЛИКОМ: у каждой из 72 точек кольца на снимке есть пиксели нити
+    //     (до 5.04 дальняя плоскость камеры стояла на 200 при расстоянии камеры 240 — оставалось 22 точки из 72), пол и тень — в масштабе узла;
+    { await page.evaluate(()=>{ const el=document.getElementById('thick'); el.value='1'; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }); await sleep(300);
+      await page.evaluate(()=>{ const a=[], R=66.2, n=906; for(let i=0;i<n;i++){ const t=2*Math.PI*i/n; a.push([R*Math.cos(t), R*Math.sin(t)*Math.sin(0.5), R*Math.sin(t)*Math.cos(0.5)]); } window.__knotSetVerts(a); }); await sleep(1200);
+      const m=await page.evaluate(()=>{ const cv=document.getElementById('gl'), r=cv.getBoundingClientRect(); camera.updateMatrixWorld(); const pts=[], n=verts.length;
+        for(let k=0;k<72;k++){ const v=verts[Math.floor(k*n/72)].clone().project(camera); pts.push({x:r.left+(v.x+1)/2*r.width, y:r.top+(1-v.y)/2*r.height}); }
+        const sc=keyLight.shadow.camera; return {pts, rect:{x:r.left, y:r.top, w:r.width, h:r.height}, camD:camera.position.length(), near:camera.near, far:camera.far, R:knotRadius(), phys:tubeRadius, drawn:tubeMesh.geometry.parameters.radius, floor:floor.scale.x, grid:grid.scale.x, shadow:sc.right, view:window.__viewCfg()}; });
+      const png=path.join(DIR, 'ring66.png'); await page.screenshot({path:png}); const PNG=require(path.join(ROOT, 'test/node_modules/pngjs')).PNG, img=PNG.sync.read(fs.readFileSync(png)); let seen=0, off=0;
+      for(const q of m.pts){ if(q.x<m.rect.x+4 || q.x>m.rect.x+m.rect.w-4 || q.y<m.rect.y+4 || q.y>m.rect.y+m.rect.h-4){ off++; continue; } let best=0;
+        for(let dy=-4;dy<=4;dy++) for(let dx=-4;dx<=4;dx++){ const X=Math.round(q.x)+dx, Y=Math.round(q.y)+dy; if(X<0 || Y<0 || X>=img.width || Y>=img.height) continue; const o=4*(Y*img.width+X), sat=img.data[o+1]-Math.max(img.data[o], img.data[o+2]); if(sat>best) best=sat; }
+        if(best>=18) seen++; }
+      out.steps.bigRing={camD:+m.camD.toFixed(1), near:+m.near.toFixed(3), far:+m.far.toFixed(1), R:+m.R.toFixed(1), phys:+m.phys.toFixed(4), drawn:+m.drawn.toFixed(4), floor:+m.floor.toFixed(2), grid:+m.grid.toFixed(2), shadow:+m.shadow.toFixed(1), seen, offscreen:off};
+      C.bigRingWhole=off===0 && seen===72 && m.far>=m.camD+m.R && m.near<m.camD-m.R && Math.abs(m.floor-m.R/5)<0.01*m.floor && Math.abs(m.grid-m.floor)<1e-9 && m.shadow>=1.9*m.R && m.drawn>2*m.phys && Math.abs(m.drawn-m.view.minR*m.R)<1e-6; }
+    // (б) кадр идёт за узлом и НЕ сбрасывает зум пользователя: тривиальный узел в 40 пересечений за несколько секунд P раздувается в кольцо вчетверо больше исходного;
+    //     зум ×0.6, заданный до счёта, цел после него (до 5.04 первый же рывок кадра возвращал расстояние по умолчанию), узел в кадре, в конце кадр — точно по узлу
+    { await setField('msN', 1);
+      const ub=await page.evaluate(()=>{ let _s=3; const rnd=()=>{ _s=(Math.imul(_s,1103515245)+12345)&0x7fffffff; return _s/0x7fffffff; };
+        const wig=(K)=>{ const A=[], B=[]; for(let k=1;k<=K;k++){ const w=0.8/Math.pow(k,0.55); A.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); B.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); } const M=Math.max(900, Math.min(24000, 20*K*K)), pts=[];
+          for(let i=0;i<M;i++){ const t=2*Math.PI*i/M; let x=Math.cos(t), y=Math.sin(t); for(let k=1;k<=K;k++){ x+=A[k-1][0]*Math.cos(k*t+A[k-1][1]); y+=B[k-1][0]*Math.cos(k*t+B[k-1][1]); } pts.push({x, y}); } return pts; };
+        _smoothCap=3000; raw=fitToCanvas(wig(24), 0.92, true); closedCurve=false; drawing=false; finishCurve(true, false); for(const c of crossings){ c.over=(c.sA<c.sB)? 'A':'B'; c.pending=false; }   // нисходящие проходы — тривиальный узел (как в test/unknot.js)
+        updateCrossInfo(); updateKnotType(); renderDraw(); return {nc:crossings.length, det:knotDet, isUnknot, R0:knotRadius()}; }); await sleep(500);
+      await page.evaluate(()=>{ camera.position.multiplyScalar(0.6); window.__vrec=[]; const f=()=>{ let R=0; for(const v of verts){ const d=v.length(); if(d>R) R=d; } const w=window.__viewCfg(); window.__vrec.push([camera.position.length(), R, w.fitD, running? 1 : 0, camera.far]); window.__vrecId=requestAnimationFrame(f); }; window.__vrecId=requestAnimationFrame(f); });
+      await page.click('#play'); const pu=await waitStatus(/^P done/, 240000);
+      for(let q=0;q<100;q++){ await sleep(300); if(await page.evaluate(()=>{ const w=window.__viewCfg(); return w.viewR===w.viewT; })) break; }   // кадр в покое доезжает до узла плавно (0.3 с; при программной отрисовке в 5 кадров/с — дольше)
+      const vr=await page.evaluate(()=>{ cancelAnimationFrame(window.__vrecId); const w=window.__viewCfg(); return {rec:window.__vrec, zoom:camera.position.length()/w.fitD, viewR:w.viewR, R:knotRadius(), fitExact:w.fitD/fitDist(Math.max(2, knotRadius())), status:document.getElementById('status').textContent.slice(0,80)}; });
+      let worstFill=0, clipped=0, zmin=9, zmax=0; for(const r of vr.rec){ const fill=r[1]/(r[2]/3.62); if(fill>worstFill) worstFill=fill; if(r[0]+r[1]>r[4]) clipped++; const z=r[0]/r[2]; if(z<zmin) zmin=z; if(z>zmax) zmax=z; }
+      await page.screenshot({path:path.join(DIR, 'unknot_ring.png')});
+      out.steps.follow={built:ub, status:vr.status, ms:pu.ms, frames:vr.rec.length, grew:+(vr.R/ub.R0).toFixed(2), zoomEnd:+vr.zoom.toFixed(4), zoomRange:[+zmin.toFixed(4), +zmax.toFixed(4)], worstFill:+worstFill.toFixed(3), clippedFrames:clipped, fitExact:+vr.fitExact.toFixed(5)};
+      C.cameraFollowsKeepsZoom=pu.ok && ub.isUnknot && vr.R>2*ub.R0 && Math.abs(vr.zoom-0.6)<0.002 && zmin>0.598 && zmax<0.602 && worstFill<1.45 && clipped===0 && Math.abs(vr.fitExact-1)<1e-3; }
   }catch(e){ out.error=String(e && e.stack || e).slice(0,1500); try{ await page.screenshot({path:path.join(DIR, 'fail.png')}); }catch(_){} }
   // страница после каждого конца счёта молча шлёт телеметрию дев-серверу http://127.0.0.1:8742 (serve.py); здесь он не запущен, и браузер пишет в консоль
   // «Failed to load resource: net::ERR_CONNECTION_REFUSED» — так же ведёт себя базовая страница (см. base_control). Эти сообщения считаются отдельно
   const errs=log.console.filter(m=>m.type==='error'), teleFail=log.failed.filter(u=>/127\.0\.0\.1:8742\/save-telemetry/.test(u)).length, teleErr=errs.filter(m=>/Failed to load resource: net::ERR_CONNECTION_REFUSED/.test(m.text)).length;
   out.errors={console:errs.length, telemetryServerRefused:teleErr, failedTelemetryRequests:teleFail, other:errs.filter(m=>!/Failed to load resource: net::ERR_CONNECTION_REFUSED/.test(m.text)), otherFailed:log.failed.filter(u=>!/127\.0\.0\.1:8742\/save-telemetry/.test(u)), warnings:log.console.filter(m=>m.type==='warning').length};
   out.log=log; C.noErrors=!out.error && log.pageErrors.length===0 && log.dialogs.length===0 && out.errors.other.length===0 && out.errors.otherFailed.length===0 && teleErr<=teleFail;
-  out.ok=Object.values(C).length>=25 && Object.values(C).every(Boolean);
+  out.ok=Object.values(C).length>=27 && Object.values(C).every(Boolean);
   await browser.close();
   console.log(JSON.stringify(out));
 })().catch(e=>{ console.error('SMOKE ERROR', e && e.stack || e); process.exit(1); });
