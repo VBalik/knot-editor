@@ -271,7 +271,9 @@ function shadowMin(x, stopAt) { const c = shadowCross(x, stopAt); return Math.mi
 //     дала новый рекорд ≤ drop·(тень на прошлой пробе) (0 — выкл.; chk — как часто считать тень, по умолчанию 50 шагов);
 //     goX — проба продолжается до покоя, если к её концу тень ≤ goX; goE — или Ê ≤ goE·(Ê покоя до хода); goFall — или Ê за последнюю
 //     треть пробы упала больше чем на goFall (доля); full:true — каждая проба до покоя; capP — предел шагов продолжения (по умолчанию 6000);
-//     x0:'rest' — опора первой пробы по drop — «тень» формы на старте хода (иначе первая проба идёт на шаге minGap и задаёт опору сама).
+//     x0:'rest' — опора первой пробы по drop — «тень» формы на старте хода (иначе первая проба идёт на шаге minGap и задаёт опору сама);
+//     застой: on > 0 вместе с drop — проба и тогда, когда проб не было on шагов; goXd — такая проба идёт сразу до покоя, если «тень» под
+//     силой не больше goXd (рыхлый узел: покой дёшев), иначе — обычная короткая.
 //   В итоге хода: probes, freeSteps (шаги P внутри хода), mixWhy ('circle' — проба дошла до кольца).
 //   Плавные варианты: fade:{X0, p, min, chk} — сила всей фазы умножается на g = max(min, (X/X0)^p), X — «тень» под силой (раз в chk
 //   шагов): по мере распутывания Stir сам уступает место изгибу (P); pulse:{period, duty} — сила включена долю duty периода, остальное
@@ -317,9 +319,9 @@ function runPear(ctx, cfg) {
   let extZero = 0, fs = 1; const revive = cfg.revive === true;
   const mix = cfg.mix || null, MX = { probes: 0, free: 0, why: '', since: 0, lastX: Infinity, go: 0, log: [] };
   if (mix && mix.x0 === 'rest') MX.lastX = shadowMin(rod.x);      // опора первой пробы — «тень» формы покоя на старте хода (без пробы на шаге minGap)
-  const probe = function () {      // чистая P посреди хода; true — ход кончен (кольцо или покой при full-выходе)
+  const probe = function (forceGo) {      // чистая P посреди хода; true — ход кончен (кольцо или покой при full-выходе)
     rod.setExt(null); if (Km) rod.setStiffMul(null);
-    const off = mix.off || 100, capP = mix.capP || 6000, E0p = lab.normE(rod.x); let n = 0, Ethird = E0p, go = !!mix.full, circle = false;
+    const off = mix.off || 100, capP = mix.capP || 6000, E0p = lab.normE(rod.x); let n = 0, Ethird = E0p, go = !!mix.full || !!forceGo, circle = false;
     while (!rod.done && !out(ctx)) {
       rod.step(); n++;
       if (n % 10 === 0 && isCircle(rod.x)) { circle = true; break; }
@@ -349,9 +351,10 @@ function runPear(ctx, cfg) {
       continue;
     }
     if (mix) {
-      let fire = mix.on > 0 && MX.since >= mix.on;
+      let fire = mix.on > 0 && MX.since >= mix.on, forceGo = false;
+      if (fire && mix.goXd !== undefined) { if (mix.looseOnly && k % (mix.chk || 50) !== 0) fire = false; else { forceGo = shadowMin(rod.x, mix.goXd) <= mix.goXd; if (mix.looseOnly && !forceGo) fire = false; } }      // застой (проб не было on шагов): узел под силой уже рыхлый («тень» ≤ goXd) — проба сразу до покоя; looseOnly — плотному узлу проб по застою нет вовсе (его покой дорог)
       if (!fire && mix.drop > 0 && MX.since >= (mix.minGap || 200) && k % (mix.chk || 50) === 0) { const X = shadowMin(rod.x, Math.floor(mix.drop * MX.lastX) + 1); if (X <= mix.drop * MX.lastX) fire = true; }
-      if (fire && probe()) break;
+      if (fire && probe(forceGo)) break;
       MX.since++;
     }
     if (Km) {
