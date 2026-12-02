@@ -238,7 +238,17 @@ function runPear(ctx, cfg) {
   const A = cfg.A === undefined ? 10 : cfg.A, Z = cfg.Z || 0, lobe = cfg.lobe === undefined ? 1 : cfg.lobe, ballB = (cfg.B || 0) * L0, ballR = (cfg.Zb || 0) * Math.max(L0, s);
   const off = (cfg.offset || 0) * N, W = amp * L0 * L0 * L0 * L0 / N, F = ctx.F || (ctx.F = new Float64Array(3 * N));
   const p = new Float64Array(N), av = new Float64Array(N), lam = new Float64Array(N).fill(1), pe = new Float64Array(N), inp = new Uint8Array(N), Rv = new Float64Array(N), cen = new Float64Array(Math.max(1, K)), dirs = new Int8Array(Math.max(1, K));
-  for (let k = 0; k < K; k++) dirs[k] = cfg.dir === 'same' ? 1 : cfg.dir === 'neg' ? -1 : (k % 2 ? -1 : 1);
+  // старты, стороны и скорости груш. По умолчанию — как раньше: равномерно по нити (offset), стороны чередуются, скорость общая (v).
+  // seed — как в странице (кнопка Stir 2): у каждой груши случайная точка старта и случайная сторона (сначала точка, потом сторона);
+  // vs:[…] — своя скорость каждой груши (вершин за шаг, по кругу, если груш больше); vspread:s — скорости v·(1 − s) … v·(1 + s) равномерно
+  // по грушам. Длина хода (laps) по-прежнему считается по общей скорости v.
+  const vk = new Float64Array(Math.max(1, K)), c0 = new Float64Array(Math.max(1, K)), prnd = cfg.seed !== undefined ? lab.mulberry32(cfg.seed) : null; let vmax = v;
+  for (let k = 0; k < K; k++) {
+    c0[k] = prnd ? prnd() * N : off + k * N / K;
+    dirs[k] = prnd ? (prnd() < 0.5 ? -1 : 1) : (cfg.dir === 'same' ? 1 : cfg.dir === 'neg' ? -1 : (k % 2 ? -1 : 1));
+    vk[k] = cfg.vs ? cfg.vs[k % cfg.vs.length] : (cfg.vspread ? v * (1 + cfg.vspread * (K > 1 ? 2 * k / (K - 1) - 1 : 0)) : v);
+    if (vk[k] > vmax) vmax = vk[k];
+  }
   // жёсткость: окна вместе с грушами (smul) и/или отдельное окно нынешнего Stir (wave)
   const smul = cfg.smul || 0, ssig = Math.max(1.5, (cfg.swidth === undefined ? 0.01 : cfg.swidth) * N), wv = cfg.wave || null;
   const wmul = wv ? (wv.mul === undefined ? 1e4 : wv.mul) : 0, wsig = wv ? Math.max(1.5, (wv.width === undefined ? 0.01 : wv.width) * N) : 0, wW = wv ? (wv.waves || 1) : 0, wspeed = wv ? (wv.speed || 0.1) : 0, wdir = wv && wv.dir === -1 ? -1 : 1, woff = wv ? (wv.offset || 0) * N : 0;
@@ -263,12 +273,12 @@ function runPear(ctx, cfg) {
     const kk = k0 + k;
     if (Km) {
       if (wv) { for (let q = 0; q < wW; q++) wcen[q] = woff + q * N / wW + wdir * kk * wspeed; waveProfile(Km, N, wcen, wsig, wmul); }
-      if (smul) { for (let q = 0; q < K; q++) pcen[q] = off + q * N / K + dirs[q] * kk * v; if (wv) { waveProfile(Kt, N, pcen, ssig, smul); for (let i = 0; i < N; i++) if (Kt[i] > Km[i]) Km[i] = Kt[i]; } else waveProfile(Km, N, pcen, ssig, smul); }
+      if (smul) { for (let q = 0; q < K; q++) pcen[q] = c0[q] + dirs[q] * kk * vk[q]; if (wv) { waveProfile(Kt, N, pcen, ssig, smul); for (let i = 0; i < N; i++) if (Kt[i] > Km[i]) Km[i] = Kt[i]; } else waveProfile(Km, N, pcen, ssig, smul); }
       rod.setStiffMul(Km);
     }
     const t0 = process.hrtime.bigint();
     if (K) {
-      for (let q = 0; q < K; q++) cen[q] = off + q * N / K + dirs[q] * kk * v;
+      for (let q = 0; q < K; q++) cen[q] = c0[q] + dirs[q] * kk * vk[q];
       pearEnvelope(p, N, cen, K, h, shape);
       for (let i = 0; i < N; i++) { const q = p[i]; inp[i] = q !== 0 ? 1 : 0; if (q > 0) { av[i] = A * q; pe[i] = q; lam[i] = 1 + Z * q; } else { av[i] = lobe * bg * q; pe[i] = 0; lam[i] = 1; } }
     }
@@ -285,7 +295,7 @@ function runPear(ctx, cfg) {
     tF += process.hrtime.bigint() - t0;
     if (fs < 1) for (let q = 0; q < 3 * N; q++) F[q] *= fs;
     rod.setExt(F);
-    const i = rod.step(); if (i.rejected) rej++; else acc += i.moved; travel += v;
+    const i = rod.step(); if (i.rejected) rej++; else acc += i.moved; travel += vmax;
     if (i.extScale !== undefined && i.extScale < 1) { extLow++; if (i.extScale < extMin) extMin = i.extScale; }
     if (i.driven && i.extScale === 0) { extZero++; if (revive) { rod.setExt(null); fs = 1 / 1024; } } else if (fs < 1 && !i.rejected) fs = Math.min(1, 2 * fs);
     if (k % 20 === 19 && lab.normE(rod.x) < exitE) { k++; loose = true; break; }
