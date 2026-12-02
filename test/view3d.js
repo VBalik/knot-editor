@@ -10,7 +10,8 @@
 //           и половины радиуса изгиба; толстая нить и VIEW.minR = 0 — без изменений; случайные ломаные;
 //  floor  — пол ниже узла на толщину показа и зазор в масштабе вида; сетка — из отрезков длиной в клетку;
 //  win    — окна попыток: плоскости отсечения по расстоянию камеры, зум пользователя цел, нить не тоньше настоящей;
-//  length — длина нити постоянна на всём пути P → Stir → P (рёбра нерастяжимы); между попытками она разная (у каждого лифта своя) — это печатается, в ok не входит.
+//  length — длина нити постоянна на всём пути P → Stir → P (рёбра нерастяжимы) и с 5.05-exp одна у всех попыток серии (лифт попытки приводится к длине базового лифта).
+//  edge   — «не ребром к зрителю» (5.05-exp): правило unEdgeDir, плавный доворот главного вида в конце счёта, отмена пользователем и новым счётом, окна попыток.
 (async ()=>{ const H=global.__H; window.__noAutoSave=true; window.__noWorkers=true; const out={checks:{}}, C=out.checks;
   const ONLY=(process.env.V3_ONLY||'').split(',').filter(Boolean), want=n=>!ONLY.length || ONLY.includes(n);
   const ring=(R, n, tilt)=>{ const a=[]; for(let i=0;i<n;i++){ const t=2*Math.PI*i/n; a.push([R*Math.cos(t), R*Math.sin(t)*Math.sin(tilt||0.5), R*Math.sin(t)*Math.cos(tilt||0.5)]); } return a; };
@@ -18,6 +19,13 @@
   const camD=()=>camera.position.length(), V=()=>window.__viewCfg();
   function seeded(seed, fn){ const orig=Math.random; let sd=seed; Math.random=()=>{ sd=(Math.imul(sd,1103515245)+12345)&0x7fffffff; return sd/0x7fffffff; }; try{ return fn(); } finally{ Math.random=orig; } }
   const runEnd=(bud)=>{ let st=0; while(H.running() && st<(bud||400000)){ H.step(50); st+=50; } return st; };
+  const winMock=()=>{ // DOM-мок побогаче, как в uiwins.js: msResultAdd создаёт окно только при querySelector/querySelectorAll у элементов
+      const mkCls=()=>{ const s=new Set(); return {add:(...a)=>a.forEach(x=>s.add(x)), remove:(...a)=>a.forEach(x=>s.delete(x)), toggle:(x,f)=>{ if(f===undefined) f=!s.has(x); if(f) s.add(x); else s.delete(x); return f; }, contains:x=>s.has(x), list:()=>[...s]}; };
+      const mkEl=(tag)=>{ const L={}; const el={tag, classList:mkCls(), dataset:{}, style:{}, children:[], parentNode:null, textContent:'', q:{},
+        set className(v){ el.classList.add(v); }, get className(){ return el.classList.list().join(' '); }, set innerHTML(v){ el._html=v; el.textContent=v.replace(/<[^>]+>/g,''); }, get innerHTML(){ return el._html||''; },
+        querySelector:(sel)=>{ if(!el.q[sel]) el.q[sel]=mkEl('sub'); return el.q[sel]; }, querySelectorAll:()=>[], getBoundingClientRect:()=>({left:0,top:0,width:172,height:172,right:172,bottom:172}),
+        addEventListener:(t,f)=>{ (L[t]=L[t]||[]).push(f); }, removeEventListener:()=>{}, dispatch:(t,ev)=>{ for(const f of (L[t]||[]).slice()) f(ev); }, appendChild:(c)=>{ el.children.push(c); c.parentNode=el; }, removeChild:(c)=>{ el.children=el.children.filter(x=>x!==c); c.parentNode=null; }, insertBefore:(c)=>{ el.children.push(c); c.parentNode=el; } }; return el; };
+      document.createElement=(tag)=>mkEl(tag); const dock=H.el('msDock'); dock.querySelectorAll=()=>[]; dock.appendChild=(c)=>{ (dock.children=dock.children||[]).push(c); c.parentNode=dock; }; dock.removeChild=(c)=>{ dock.children=(dock.children||[]).filter(x=>x!==c); c.parentNode=null; }; dock.insertBefore=dock.appendChild; };
   const fresh=(thick)=>{ H.el('clear').onclick(); if(H.running()) H.play(); H.setSlider('thick', thick||5); _fatOn=false; };   // доводку толщины показа ведут только кадры: каждый раздел начинает без неё
 
   if(want('clip')){ fresh(1); const rows=[]; let ok=true;
@@ -149,13 +157,7 @@
     C.floor=okBig && grid.type==='LineSegments' && g.count===2*2*121*120 && Math.abs(maxSeg-1)<1e-6 && ext===60 && floor.material.polygonOffset===true; out.floor=res; }
 
   if(want('win')){ fresh(1); const res={};
-    { // DOM-мок побогаче, как в uiwins.js: msResultAdd создаёт окно только при querySelector/querySelectorAll у элементов
-      const mkCls=()=>{ const s=new Set(); return {add:(...a)=>a.forEach(x=>s.add(x)), remove:(...a)=>a.forEach(x=>s.delete(x)), toggle:(x,f)=>{ if(f===undefined) f=!s.has(x); if(f) s.add(x); else s.delete(x); return f; }, contains:x=>s.has(x), list:()=>[...s]}; };
-      const mkEl=(tag)=>{ const L={}; const el={tag, classList:mkCls(), dataset:{}, style:{}, children:[], parentNode:null, textContent:'', q:{},
-        set className(v){ el.classList.add(v); }, get className(){ return el.classList.list().join(' '); }, set innerHTML(v){ el._html=v; el.textContent=v.replace(/<[^>]+>/g,''); }, get innerHTML(){ return el._html||''; },
-        querySelector:(sel)=>{ if(!el.q[sel]) el.q[sel]=mkEl('sub'); return el.q[sel]; }, querySelectorAll:()=>[], getBoundingClientRect:()=>({left:0,top:0,width:172,height:172,right:172,bottom:172}),
-        addEventListener:(t,f)=>{ (L[t]=L[t]||[]).push(f); }, removeEventListener:()=>{}, dispatch:(t,ev)=>{ for(const f of (L[t]||[]).slice()) f(ev); }, appendChild:(c)=>{ el.children.push(c); c.parentNode=el; }, removeChild:(c)=>{ el.children=el.children.filter(x=>x!==c); c.parentNode=null; }, insertBefore:(c)=>{ el.children.push(c); c.parentNode=el; } }; return el; };
-      document.createElement=(tag)=>mkEl(tag); const dock=H.el('msDock'); dock.querySelectorAll=()=>[]; dock.appendChild=(c)=>{ (dock.children=dock.children||[]).push(c); c.parentNode=dock; }; dock.removeChild=(c)=>{ dock.children=(dock.children||[]).filter(x=>x!==c); c.parentNode=null; }; dock.insertBefore=dock.appendChild; } seeded(4343, ()=>{ let t=0; do{ randomKnot(30); }while(isUnknot && t++<30); }); H.set({ms:2}); seeded(9, ()=>{ H.play(); runEnd(); });
+    winMock(); seeded(4343, ()=>{ let t=0; do{ randomKnot(30); }while(isUnknot && t++<30); }); H.set({ms:2}); seeded(9, ()=>{ H.play(); runEnd(); });
     res.wins=_msWins.length; const rows=[]; let ok=_msWins.length>=2;
     for(const w of _msWins){ if(!w.camera || !w.verts) continue; const tgt=w.controls? w.controls.target : new THREE.Vector3(), d=w.camera.position.distanceTo(tgt), R=w.fitR, phys=0.5*thickCoef*unitLen()*w.thick*swellShown(1, w.thick), built=w.mesh.geometry.parameters.radius;
       const fitD0=w.fitD; const r0={d:+d.toFixed(2), R:+R.toFixed(2), near:+w.camera.near.toFixed(4), far:+w.camera.far.toFixed(2), fitD:+(w.fitD||0).toFixed(2), phys:+phys.toFixed(5), built:+built.toFixed(5)};
@@ -188,7 +190,82 @@
     seeded(12, ()=>{ H.el('stir1').onclick(); let st=0; while(H.running() && st<400000){ H.step(10); st+=10; if(_stir || _sw) nS++; note(); } });
     res.afterS=+len().L.toFixed(4); res.edgesAtStart=e0; res.span={L:[+lo.toFixed(6), +hi.toFixed(6)], edge:[+emn.toFixed(7), +emx.toFixed(7)], samplesP:nP, samplesS:nS}; res.status=H.dbg().status.slice(0,120);
     // у каждой попытки серии — свой лифт диаграммы и своя длина (печатается; в ok не входит)
-    fresh(5); H.clickPreset('trefoil'); H.set({ms:3}); const tries=[]; let lastN=-1, lastStart=-1; seeded(21, ()=>{ H.play(); let st=0; while(H.running() && st<200000){ H.step(5); st+=5; if(_rodStarts!==lastStart){ lastStart=_rodStarts; tries.push(+len().L.toFixed(3)); } } }); res.triesL=tries;
-    C.length=nS>50 && nP>5 && (hi-lo)<=1e-9*hi && (emx-emn)<=1e-9*emx && res.afterS===res.afterP; out.length=res; }
+    // 5.05-exp: длина нити — одна на весь путь узла: у каждой попытки серии свой лифт диаграммы (и своё число вершин), но длина — базового лифта, показанного до старта
+    fresh(2); seeded(4343, ()=>{ let t=0; do{ randomKnot(30); }while(isUnknot && t++<30); }); H.set({ms:4}); const base=len().L, tries=[]; let lastStart=-1; const Ns=new Set();
+    seeded(21, ()=>{ H.play(); let st=0; while(H.running() && st<400000){ if(_rodStarts!==lastStart){ lastStart=_rodStarts; tries.push(len().L); Ns.add(N); } H.step(5); st+=5; tries.push(len().L); } });
+    const dev=Math.max(...tries.map(L=>Math.abs(L/base-1))); res.tries={base:+base.toFixed(6), starts:_rodStarts, samples:tries.length, vertexCounts:[...Ns], maxDev:+dev.toExponential(2), liftLen0:+_liftLen0.toFixed(6)};
+    C.length=nS>50 && nP>5 && (hi-lo)<=1e-9*hi && (emx-emn)<=1e-9*emx && res.afterS===res.afterP && Math.abs(res.afterP/res.diagram-1)<1e-9 && _rodStarts>=4 && Ns.size>=2 && dev<1e-9 && Math.abs(_liftLen0/base-1)<1e-12; out.length=res; }
+
+  if(want('edge')){ fresh(5); const res={}; const DT=1/60, deg=r=>r*180/Math.PI, rad=d=>d*Math.PI/180;
+    const basis=(nrm)=>{ const n=new THREE.Vector3(nrm[0],nrm[1],nrm[2]).normalize(), u=Math.abs(n.x)>0.9? new THREE.Vector3(0,1,0) : new THREE.Vector3(1,0,0); u.addScaledVector(n,-u.dot(n)).normalize(); return {n, u, w:new THREE.Vector3().crossVectors(n,u)}; };
+    const flat=(R, cnt, B, ell, bump)=>{ const a=[]; for(let i=0;i<cnt;i++){ const t=2*Math.PI*i/cnt; a.push(new THREE.Vector3().addScaledVector(B.u,R*Math.cos(t)).addScaledVector(B.w,(ell||1)*R*Math.sin(t)).addScaledVector(B.n,(bump||0)*R*Math.sin(3*t))); } return a; };
+    const dirAt=(B, el, az, side)=>{ const inp=new THREE.Vector3().addScaledVector(B.u,Math.cos(az)).addScaledVector(B.w,Math.sin(az)); return new THREE.Vector3().addScaledVector(inp,Math.cos(rad(el))).addScaledVector(B.n,(side||1)*Math.sin(rad(el))).normalize(); };
+    // (1) правило: плоская форма под разными углами к взгляду, с обеих сторон, при разных положениях плоскости
+    { const thr=deg(Math.asin(VIEW.edge)), toA=deg(Math.asin(VIEW.edgeTo)); let n=0, turned=0, bad=[], maxTurn=0, lifted=0, other=0;
+      for(const nrm of [[0,1,0],[1,0,0],[0,0,1],[1,1,1],[0.3,-0.8,0.5],[0.99,-0.1,0],[0.2,0.1,-1]]){ const B=basis(nrm);
+        for(const sh of [[1,0],[0.6,0],[1,0.05],[0.25,0.02]]){ const vs=flat(20, 240, B, sh[0], sh[1]);
+          for(const el of [0, 5, 15, 24, 26, 40, 89]) for(const az of [0, 1.1, 2.6, 4.4]) for(const side of [1,-1]){ const dir=dirAt(B, el, az, side), d0=dir.clone(), d1=unEdgeDir(vs, dir, VIEW.minY); n++;
+            const pn=(()=>{ let cx=0,cy=0,cz=0; for(const v of vs){ cx+=v.x; cy+=v.y; cz+=v.z; } return B.n; })();   // нормаль плоскости формы: у «бугристой» (bump) главная ось та же с точностью до долей градуса
+            if(dir.distanceTo(d0)>0){ bad.push(['input changed', nrm, el]); continue; }
+            if(el>thr+1.5){ if(d1!==null) bad.push(['turn not needed', nrm, sh, el, az, side]); continue; }
+            if(el<thr-1.5){ if(!d1){ bad.push(['no turn', nrm, sh, el, az, side]); continue; } turned++;
+              const lim=Math.min(VIEW.minY, dir.y), c=Math.abs(d1.dot(pn)), ang=deg(dir.angleTo(d1)), isLift=d1.y<=lim+1e-6, sameSide=(d1.dot(pn)*dir.dot(pn)>=-1e-9);
+              if(isLift) lifted++; if(!sameSide) other++; if(ang>maxTurn) maxTurn=ang;
+              if(Math.abs(d1.length()-1)>1e-9 || d1.y<lim-1e-9) bad.push(['unit/floor', nrm, sh, el, az, side, d1.y, lim]);
+              else if(!isLift && Math.abs(deg(Math.asin(Math.min(1,c)))-toA)>1.5) bad.push(['angle', nrm, sh, el, az, side, deg(Math.asin(Math.min(1,c)))]);
+              else if(isLift && c<VIEW.edge-0.12) bad.push(['lifted but still edge-on', nrm, sh, el, az, side, c]);
+              else if(sameSide && !isLift && ang>toA-el+2) bad.push(['not the shortest way', nrm, sh, el, az, side, ang]);
+              else if(ang>toA+el+14) bad.push(['turn too big', nrm, sh, el, az, side, ang]); } } } }
+      // объёмные формы ребра не имеют
+      const vol=[]; for(let i=0;i<300;i++){ const t=2*Math.PI*i/300; vol.push(new THREE.Vector3((2+Math.cos(3*t))*Math.cos(2*t), (2+Math.cos(3*t))*Math.sin(2*t), 2*Math.sin(3*t)).multiplyScalar(5)); }
+      let volNull=0; for(let k=0;k<40;k++){ const d=new THREE.Vector3(Math.sin(k*1.3), Math.cos(k*0.7), Math.sin(k*2.1+1)).normalize(); if(unEdgeDir(vol, d, VIEW.minY)===null) volNull++; }
+      const few=unEdgeDir(vol.slice(0,5), new THREE.Vector3(0,0,1), VIEW.minY);
+      res.rule={cases:n, turned, bad:bad.slice(0,6), badN:bad.length, maxTurn:+maxTurn.toFixed(1), lifted, otherSide:other, volNull, few:few===null};
+      C.edgeRule=bad.length===0 && turned>300 && volNull===40 && few===null && other>0 && lifted>0; }
+    // (2) главный вид: счёт кончился, кольцо стоит ребром → плавный доворот до 37° над плоскостью
+    const B0=basis([0.2,1,0.1]), put=(el, az)=>{ window.__knotSetVerts(flat(30, 400, B0, 1, 0).map(v=>[v.x,v.y,v.z])); const d=dirAt(B0, el, az||0.7, 1); camera.position.copy(d.multiplyScalar(V().fitD)); controls.update(); _camTurn=null; _viewLive=false; };
+    const elev=()=>deg(Math.asin(Math.min(1, Math.abs(camera.position.clone().normalize().dot(B0.n)))));
+    const frames=(sec, live, hook)=>{ const n=Math.round(sec/DT); let maxStep=0, mono=true, prevE=elev(), prev=camera.position.clone().normalize(); const d0=camD();
+      for(let i=0;i<n;i++){ running=live; fatFollow(DT); camFollow(DT); controls.update(); camClip(); if(hook) hook(i); const cur=camera.position.clone().normalize(), st=deg(prev.angleTo(cur)); if(st>maxStep) maxStep=st; const e=elev(); if(e<prevE-1e-6) mono=false; prevE=e; prev=cur; }
+      running=false; return {maxStep:+maxStep.toFixed(3), mono, el:+elev().toFixed(2), dRatio:+(camD()/d0).toFixed(6), turning:!!_camTurn, y:+camera.position.clone().normalize().y.toFixed(3)}; };
+    put(4); res.live=frames(0.5, true);                                   // идёт счёт: вид не трогается
+    const half=frames(VIEW.turn/2, false); res.half=half;                 // счёт кончился: доворот начался…
+    res.end=frames(VIEW.turn/2+0.2, false);                               // …и закончился
+    res.after=frames(1, false);                                           // дальше вид стоит
+    const okTurn=res.live.el<5 && !res.live.turning && half.turning && half.el>8 && half.el<34 && half.mono && res.end.mono && !res.end.turning && Math.abs(res.end.el-deg(Math.asin(VIEW.edgeTo)))<0.5
+      && Math.max(half.maxStep, res.end.maxStep)<1.6 && Math.abs(res.end.dRatio-1)<1e-6 && Math.abs(half.dRatio-1)<1e-6 && res.after.maxStep<1e-6 && res.end.y>=VIEW.minY-1e-9;
+    // пользователь взялся за вид посреди доворота — доворот отменён, вид больше не трогается
+    put(4); frames(0.2, true); const g1=frames(0.2, false); const hasEv=typeof controls.dispatchEvent==='function'; if(hasEv) controls.dispatchEvent({type:'start'}); else _camTurn=null; const g2=frames(1, false);
+    res.grab={before:g1, after:g2, event:hasEv}; const okGrab=hasEv && g1.turning && !g2.turning && g2.maxStep<1e-6 && g2.el<30;
+    // новый счёт посреди доворота — отмена; его конец — новый доворот
+    put(4); frames(0.2, true); frames(0.2, false); const n1=frames(0.3, true), n2=frames(VIEW.turn+0.3, false); res.rerun={live:n1, end:n2};
+    const okRerun=!n1.turning && n1.maxStep<1e-6 && Math.abs(n2.el-deg(Math.asin(VIEW.edgeTo)))<0.5;
+    // и так видно (40° над плоскостью) — не трогается; пользователь сам повернул готовую форму ребром — не трогается (доворот только на конец счёта и показ попытки)
+    put(40); frames(0.2, true); const s1=frames(1, false); put(3); const s2=frames(1, false); res.still={seen:s1, own:s2};
+    const okStill=s1.maxStep<1e-6 && !s1.turning && s2.maxStep<1e-6 && !s2.turning && s2.el<4;
+    // камера под полом: доворот её не поднимает через пол и не опускает ещё ниже
+    { window.__knotSetVerts(flat(30, 400, basis([1,0,0]), 1, 0).map(v=>[v.x,v.y,v.z])); const d=new THREE.Vector3(0.03,-0.5,0.86).normalize(); camera.position.copy(d.clone().multiplyScalar(V().fitD)); controls.update(); _camTurn=null; _viewLive=true; const y0=camera.position.clone().normalize().y;
+      const B1=basis([1,0,0]); let minY=9; for(let i=0;i<90;i++){ fatFollow(DT); camFollow(DT); controls.update(); const y=camera.position.clone().normalize().y; if(y<minY) minY=y; }
+      const c=Math.abs(camera.position.clone().normalize().dot(B1.n)); res.below={y0:+y0.toFixed(3), minY:+minY.toFixed(3), endY:+camera.position.clone().normalize().y.toFixed(3), c:+c.toFixed(3)}; }
+    const okBelow=res.below.minY>=res.below.y0-1e-6 && res.below.c>=VIEW.edge-0.12;
+    // новый узел посреди доворота — вид по умолчанию, доворот забыт
+    put(4); frames(0.1, true); frames(0.1, false); const wasTurn=!!_camTurn; fitCamera(false); res.fresh={wasTurn, turn:!!_camTurn}; const okFresh=wasTurn && !_camTurn;
+    // (3) окна попыток: плоская форма в окне — не ребром; окно, которое вращал пользователь, не трогается; показ попытки из окна в главном виде — доворот
+    winMock(); fresh(1); seeded(4343, ()=>{ let t=0; do{ randomKnot(30); }while(isUnknot && t++<30); }); H.set({ms:2}); seeded(9, ()=>{ H.play(); runEnd(); });
+    const wres={wins:_msWins.length}; let okWin=_msWins.length>=2;
+    if(okWin){ const w=_msWins[0], B=basis([0.4,0.2,1]), wdir=()=>w.camera.position.clone().sub(w.controls.target).normalize(), keep=w.verts;
+      const edgeOn=()=>{ const d=wdir(), inp=d.clone().addScaledVector(B.n,-d.dot(B.n)); if(inp.length()<1e-3) inp.copy(B.u); inp.normalize(); const dd=inp.clone().addScaledVector(B.n, 0.05).normalize(), len=w.camera.position.clone().sub(w.controls.target).length(); w.camera.position.copy(w.controls.target).addScaledVector(dd, len); };
+      w.verts=flat(12, w.verts.length, B, 1, 0); w.turned=false; edgeOn(); const c0=Math.abs(wdir().dot(B.n)), len0=w.camera.position.clone().sub(w.controls.target).length(), r1=msWinUnedge(w), c1=Math.abs(wdir().dot(B.n)), len1=w.camera.position.clone().sub(w.controls.target).length();
+      const r2=msWinUnedge(w);                                               // уже видно — второй раз не трогается
+      edgeOn(); w.turned=true; const r3=msWinUnedge(w), c3=Math.abs(wdir().dot(B.n)); w.turned=false;
+      edgeOn(); msWinUpdate(w, flat(12, keep.length, B, 1, 0), 1.0, '', 1); const c4=Math.abs(wdir().dot(B.n));   // новая форма живого окна (конец попытки параллельной серии)
+      const hasEv=typeof w.controls.dispatchEvent==='function'; if(hasEv) w.controls.dispatchEvent({type:'start'}); const turnedByEvent=w.turned===true; w.turned=false;
+      // показ попытки в главном виде: её форма — кольцо ребром к главной камере
+      const md=camera.position.clone().normalize(), Bm=basis([md.y, -md.x, 0.0001]); w.verts=flat(12, keep.length, Bm, 1, 0); _camTurn=null; msShowWin(w); const showTurn=!!_camTurn, cShow0=Math.abs(camera.position.clone().normalize().dot(Bm.n));
+      for(let i=0;i<Math.round((VIEW.turn+0.2)/DT);i++){ camFollow(DT); controls.update(); } const cShow1=Math.abs(camera.position.clone().normalize().dot(Bm.n));
+      Object.assign(wres, {c0:+c0.toFixed(3), r1, c1:+c1.toFixed(3), lenKept:+(len1/len0).toFixed(9), r2, r3, c3:+c3.toFixed(3), c4:+c4.toFixed(3), turnedByEvent, showTurn, cShow0:+cShow0.toFixed(3), cShow1:+cShow1.toFixed(3)});
+      okWin=c0<0.1 && r1===true && Math.abs(c1-VIEW.edgeTo)<1e-6 && Math.abs(len1/len0-1)<1e-9 && r2===false && r3===false && c3<0.1 && Math.abs(c4-VIEW.edgeTo)<1e-6 && turnedByEvent && showTurn && cShow0<0.1 && Math.abs(cShow1-VIEW.edgeTo)<0.01; }
+    res.win=wres; res.checks={okTurn, okGrab, okRerun, okStill, okBelow, okFresh, okWin};
+    C.edge=okTurn && okGrab && okRerun && okStill && okBelow && okFresh && okWin; out.edge=res; }
 
   out.ok=Object.keys(C).length>0 && Object.values(C).every(Boolean); return out; })()

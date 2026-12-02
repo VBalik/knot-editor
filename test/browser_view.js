@@ -3,6 +3,7 @@
 //   node test/browser_view.js                 — узел Хакена (test/out/hard/gordian.json): Physics → Stir 1 (до 5 нажатий, между ними автоповторы программы) → кольцо
 //   BV_KNOT=unknot BV_C=40 BV_SEED=3 node test/browser_view.js   — тривиальный запутанный узел (нисходящая диаграмма, как в test/unknot.js): быстрый прогон
 // Параметры: BV_PAGE=<страница> (по умолчанию index.html), BV_THICK (1), BV_MIN (минут на прогон, 50), BV_DIR (папка вывода, test/out/browser_view),
+//            BV_EDGE=1 — весь счёт держать камеру в плоскости нити (5.05-exp: в конце страница сама доворачивает вид, кольцо не ребром),
 //            BV_EVERY (рисовать каждый N-й кадр, 30; 1 — рисовать все).
 // Программная отрисовка безголового Chromium медленная (кадр узла Хакена с тенями — около секунды, и она съедает главный поток: 1265 шагов за 20 минут),
 // поэтому отрисовка прорежена: renderer.render главной сцены вызывается на каждом BV_EVERY-м кадре и перед каждым снимком; camFollow, шаги ядра и запись
@@ -117,19 +118,36 @@ function analyse(rec){   // rec: [t, camDist, R, L, N, eMin, eMax, near, far, ru
     await page.evaluate((every)=>{ const rr=renderer.render.bind(renderer); let c=0; renderer.render=function(s, cam){ if(window.__forceRender || s!==scene || (c++ % every)===0) rr(s, cam); }; }, EVERY);
     const shot=async(file)=>{ await page.evaluate(()=>{ window.__forceRender=true; }); await sleep(250); await page.screenshot({path:file}); await page.evaluate(()=>{ window.__forceRender=false; }); };
     await sleep(500); await shot(path.join(DIR, '0_built.png'));
+    // 5.05-exp: «не ребром к зрителю». __edgeInfo — плоскость нити (главные оси инерции) и угол взгляда к ней; BV_EDGE=1 — весь счёт камеру держат
+    // в плоскости нити (как если бы пользователь смотрел на неё сбоку): в конце счёта страница сама должна довернуть вид до ~37° над плоскостью кольца
+    await page.evaluate((hold)=>{
+      window.__edgeInfo=()=>{ const n=verts.length; let cx=0,cy=0,cz=0; for(const v of verts){ cx+=v.x; cy+=v.y; cz+=v.z; } cx/=n; cy/=n; cz/=n; let xx=0,xy=0,xz=0,yy=0,yz=0,zz=0;
+        for(const v of verts){ const x=v.x-cx, y=v.y-cy, z=v.z-cz; xx+=x*x; xy+=x*y; xz+=x*z; yy+=y*y; yz+=y*z; zz+=z*z; }
+        const ei=jacobiEig([[xx/n,xy/n,xz/n],[xy/n,yy/n,yz/n],[xz/n,yz/n,zz/n]]), o=[0,1,2].sort((a,b)=>ei.vals[b]-ei.vals[a]), e=ei.vecs[o[2]], u=ei.vecs[o[0]], d=camera.position.clone().normalize();
+        return {flat:Math.sqrt(Math.max(0, ei.vals[o[2]])/ei.vals[o[1]]), c:Math.abs(d.x*e[0]+d.y*e[1]+d.z*e[2]), n:[e[0],e[1],e[2]], u:[u[0],u[1],u[2]], y:d.y, turning:(typeof _camTurn!=='undefined' && !!_camTurn)}; };
+      window.__edgeHeld=0;
+      if(hold){ const tick=()=>{ if(running || _stir){ const q=window.__edgeInfo(), len=camera.position.length(), d=new THREE.Vector3(q.u[0],q.u[1],q.u[2]); if(d.y<0) d.negate();
+            d.addScaledVector(new THREE.Vector3(q.n[0],q.n[1],q.n[2]), 0.03).normalize(); if(d.y<0.12){ d.y=0.12; d.normalize(); } camera.position.copy(d.multiplyScalar(len)); window.__edgeHeld++; }
+          requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
+    }, process.env.BV_EDGE==='1');
     await startRec(page); await page.click('#play');
     let shots=0, lastShot=0, pressed=0, phase='timeout'; const marks=[];
     while(Date.now()-t0<MIN*60000){ await sleep(1000); const st=await page.evaluate(()=>({s:document.getElementById('status').textContent, running, stir:!!_stir, step:stepCounter, R:knotRadius()}));
       if(Date.now()-lastShot>15000 && shots<120){ lastShot=Date.now(); shots++; await shot(path.join(DIR, 's'+String(shots).padStart(2,'0')+'.png')); marks.push({shot:shots, t:Math.round((Date.now()-t0)/1000), status:st.s.slice(0,90), R:+st.R.toFixed(1)}); }
       if(!st.running && /· circle/.test(st.s) && !/not a circle/.test(st.s)){ phase='circle'; break; }
       if(!st.running && /^P done/.test(st.s)){ if(pressed>=5){ phase='gaveup'; break; } pressed++; marks.push({press:pressed, t:Math.round((Date.now()-t0)/1000), status:st.s.slice(0,120)}); await page.click('#stir1'); await sleep(1500); } }
-    await sleep(2500); await shot(path.join(DIR, 'z_final.png'));
+    await sleep(2500); { let w=0; while(w++<40 && await page.evaluate(()=>window.__edgeInfo().turning)) await sleep(500); }   // доворот «не ребром» — до конца (кадры программной отрисовки длинные)
+    out.edge=await page.evaluate(()=>{ const q=window.__edgeInfo(); return {flat:+q.flat.toFixed(3), c:+q.c.toFixed(3), y:+q.y.toFixed(3), held:window.__edgeHeld, turning:q.turning}; });
+    await shot(path.join(DIR, 'z_final.png'));
     out.phase=phase; out.pressed=pressed; out.marks=marks; out.sec=Math.round((Date.now()-t0)/1000);
     out.final=await page.evaluate(()=>({N, L0, L:N*L0, status:document.getElementById('status').textContent.slice(0,220), camD:camera.position.length(), near:camera.near, far:camera.far, R:knotRadius(), tubeRadius, shown:window.__viewCfg? window.__viewCfg().shown : null, floorScale:floor.scale.x}));
     const r=await stopRec(page); out.recErr=r.err; out.an=analyse(r.rec); fs.writeFileSync(path.join(DIR, 'rec.json'), JSON.stringify(r.rec));
     // длина нити от старта Physics (первые кадры записи — диаграмма до старта)
     { const run=r.rec.filter(q=>q[9]===1 || q[11]>0), Ls=run.map(q=>q[3]); out.lengthInRun=Ls.length? {min:Math.min(...Ls), max:Math.max(...Ls), frames:Ls.length} : null; }
-    out.ok=phase==='circle' && out.an.clip.frames===0 && out.an.frame.outFrames===0 && out.an.camJumps.maxRatePerSec<2.5 && out.thick===TH && !!out.lengthInRun && (out.lengthInRun.max-out.lengthInRun.min)<=1e-6*out.lengthInRun.max && log.pageErrors.length===0;
+    out.lengthVsBuilt=(out.built && out.built.L>0)? +(out.final.L/out.built.L-1).toExponential(2) : null;   // 5.05-exp: длина нити в конце — та же, что у диаграммы до старта
+    const edgeOk=(process.env.BV_EDGE==='1')? (out.edge.held>10 && out.edge.flat<0.5 && Math.abs(out.edge.c-0.6)<0.04 && !out.edge.turning) : !(out.edge.flat<0.5 && out.edge.c<0.4);   // кольцо в конце не стоит ребром; с BV_EDGE=1 — именно довёрнуто до 37°
+    out.edgeOk=edgeOk;
+    out.ok=edgeOk && (out.lengthVsBuilt===null || Math.abs(out.lengthVsBuilt)<1e-6) && phase==='circle' && out.an.clip.frames===0 && out.an.frame.outFrames===0 && out.an.camJumps.maxRatePerSec<2.5 && out.thick===TH && !!out.lengthInRun && (out.lengthInRun.max-out.lengthInRun.min)<=1e-6*out.lengthInRun.max && log.pageErrors.length===0;
   }catch(e){ out.error=String(e && e.stack || e).slice(0,800); out.ok=false; }
   out.pageErrors=log.pageErrors; out.consoleErr=log.console.filter(t=>!/GPU stall|ERR_CONNECTION_REFUSED/.test(t)).slice(0,5);
   fs.writeFileSync(path.join(DIR, 'out.json'), JSON.stringify(out, null, 1)); console.log(JSON.stringify(out)); await browser.close();

@@ -117,8 +117,11 @@ THREE.WebGLRenderer = class {
   setSize(){} setPixelRatio(){} setClearColor(){} render(){} dispose(){}
 };
 THREE.OrbitControls = class {
-  constructor(){ this.target=new THREE.Vector3(); this.enableDamping=false; }
+  constructor(){ this.target=new THREE.Vector3(); this.enableDamping=false; this._ls={}; }
   update(){}
+  addEventListener(t, f){ (this._ls[t]=this._ls[t]||[]).push(f); }      // 5.05-exp: страница слушает 'start' (пользователь взялся за вид)
+  removeEventListener(t, f){ this._ls[t]=(this._ls[t]||[]).filter(g=>g!==f); }
+  dispatchEvent(ev){ for(const f of (this._ls[ev.type]||[]).slice()) f(ev); }
 };
 
 // ---------- страница ----------
