@@ -10,7 +10,7 @@
 // Что пишется: out.json — исход (phase: circle | gaveup | timeout), длина нити (сумма рёбер по кадрам: постоянна от старта Physics до конца), камера
 // (наибольший шаг расстояния за кадр, кадры с узлом за дальней плоскостью или за краем кадра), снимки s01.png… каждые 15 с и z_final.png; rec.json — запись по кадрам:
 // [t мс, расстояние камеры, радиус узла, длина нити, N, мин. ребро, макс. ребро, near, far, running, stir, шаг, масштаб пола, радиус нарисованной трубки, tubeRadius].
-// Ожидание (5.04-exp, узел Хакена, Thick. 1): phase circle; clip.frames = 0; frame.outFrames = 0; camJumps.over3pct = 0 (на 5.03: кольцо радиуса 66 за дальней
+// Ожидание (5.04-exp, узел Хакена, Thick. 1): phase circle; clip.frames = 0; frame.outFrames = 0; camJumps.over3pct = 0 и maxRatePerSec < 2.5 (на 5.03: кольцо радиуса 66 за дальней
 // плоскостью, десятки рывков по 6–19 %); L.min = L.max начиная со старта Physics (первый кадр записи — диаграмма до старта, у неё длина другая).
 'use strict';
 const path=require('path'), fs=require('fs');
@@ -59,10 +59,11 @@ function analyse(rec){   // rec: [t, camDist, R, L, N, eMin, eMax, near, far, ru
   const Rs=rec.map(r=>r[2]); o.R={first:Rs[0], min:Math.min(...Rs), max:Math.max(...Rs), last:Rs[Rs.length-1]};
   const Ds=rec.map(r=>r[1]); o.cam={first:Ds[0], min:Math.min(...Ds), max:Math.max(...Ds), last:Ds[Ds.length-1]};
   // шаг камеры за кадр. Кадр с настоящей отрисовкой (каждый BV_EVERY-й и перед снимком) при программном рендере длится 0.2–1 с — за такой кадр камера
-  // проходит положенные 0.1 с слежения одним шагом; рывком считается шаг больше 3 % за ОБЫЧНЫЙ кадр (короче 60 мс) — так выглядел порог 6 % до 5.04
+  // проходит положенные 0.1 с слежения одним шагом; рывком считается шаг больше 3 % за ОБЫЧНЫЙ кадр (не длиннее 34 мс, то есть от 30 кадров/с) — так выглядел
+  // порог 6 % до 5.04 (6–19 % за кадр в 16 мс: скорость 3.7–12 в секунду); вторая мера — наибольшая относительная скорость камеры в секунду (при росте кольца на 5.04 — до 1)
   let jumps=0, maxJump=0, maxSlow=0, slow=0, moves=0, maxRate=0; const jl=[];
   for(let i=1;i<rec.length;i++){ const q=Math.abs(Ds[i]-Ds[i-1])/Ds[i-1], dt=rec[i][0]-rec[i-1][0]; if(q>1e-6) moves++;
-    if(dt>60){ slow++; if(q>maxSlow) maxSlow=q; } else { if(q>maxJump) maxJump=q; if(q>0.03){ jumps++; if(jl.length<12) jl.push([rec[i][0], +(Ds[i]/Ds[i-1]).toFixed(3), +dt.toFixed(0)]); } }
+    if(dt>34){ slow++; if(q>maxSlow) maxSlow=q; } else { if(q>maxJump) maxJump=q; if(q>0.03){ jumps++; if(jl.length<12) jl.push([rec[i][0], +(Ds[i]/Ds[i-1]).toFixed(3), +dt.toFixed(0)]); } }
     if(dt>0){ const r=q/(Math.max(dt, 16)/1000); if(r>maxRate) maxRate=r; } }
   o.camJumps={over3pct:jumps, maxRel:+maxJump.toFixed(4), slowFrames:slow, maxRelSlowFrame:+maxSlow.toFixed(4), maxRatePerSec:+maxRate.toFixed(3), framesMoved:moves, first:jl};
   // обрезка дальней плоскостью: доля кадров, где дальняя сторона узла (dist+R) за far, и худший недобор
@@ -124,7 +125,7 @@ function analyse(rec){   // rec: [t, camDist, R, L, N, eMin, eMax, near, far, ru
     const r=await stopRec(page); out.recErr=r.err; out.an=analyse(r.rec); fs.writeFileSync(path.join(DIR, 'rec.json'), JSON.stringify(r.rec));
     // длина нити от старта Physics (первые кадры записи — диаграмма до старта)
     { const run=r.rec.filter(q=>q[9]===1 || q[11]>0), Ls=run.map(q=>q[3]); out.lengthInRun=Ls.length? {min:Math.min(...Ls), max:Math.max(...Ls), frames:Ls.length} : null; }
-    out.ok=phase==='circle' && out.an.clip.frames===0 && out.an.frame.outFrames===0 && out.an.camJumps.over3pct===0 && !!out.lengthInRun && (out.lengthInRun.max-out.lengthInRun.min)<=1e-6*out.lengthInRun.max && log.pageErrors.length===0;
+    out.ok=phase==='circle' && out.an.clip.frames===0 && out.an.frame.outFrames===0 && out.an.camJumps.over3pct===0 && out.an.camJumps.maxRatePerSec<2.5 && !!out.lengthInRun && (out.lengthInRun.max-out.lengthInRun.min)<=1e-6*out.lengthInRun.max && log.pageErrors.length===0;
   }catch(e){ out.error=String(e && e.stack || e).slice(0,800); out.ok=false; }
   out.pageErrors=log.pageErrors; out.consoleErr=log.console.filter(t=>!/GPU stall|ERR_CONNECTION_REFUSED/.test(t)).slice(0,5);
   fs.writeFileSync(path.join(DIR, 'out.json'), JSON.stringify(out, null, 1)); console.log(JSON.stringify(out)); await browser.close();
