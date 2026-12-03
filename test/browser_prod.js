@@ -11,6 +11,8 @@
 //     та же страница, открытая файлом, по-прежнему обращается к локальному серверу разработки (контроль); язык страницы — en;
 //   • панель 3D: под строкой кнопок сразу поле 3D (места от полосы не осталось), при 1280 и 1920 px без наложений;
 //   • трилистник → Physics → Stir: раунд идёт и кончается сам, итог «S: pears ×4 (Stir) …», узел тот же; ошибок консоли нет.
+//   • 5.11: ползунок Zone (ширина запретной зоны, ×1…×20 шагом 0.5) есть и в рабочей сборке: по умолчанию ×1; трилистник при ×20 — «zone fits at 61% of the
+//     set width (×12.2 of ×20)», нить нарисована прежней толщины; значение ×3 переживает перезагрузку страницы;
 // Та же копия без подмены тега (экспериментальная) должна полосу показывать — контроль, что тест различает сборки.
 'use strict';
 const fs=require('fs'), path=require('path'), {chromium}=require('playwright');
@@ -73,6 +75,23 @@ function localThree(html){ const n0=html.length;
     const pEnd=await waitStatus(/^P done \(round 2 after S\)/, 180000); const end=await page.evaluate(()=>{ const d=window.__stirDbg(); return {run:d.run, fails:d.fails, noAuto:d.noAuto, det:_detRobust(3), E:+normE().toFixed(3), lit:document.getElementById('stir').classList.contains('on'), disabled:document.getElementById('stir').disabled}; });
     out.steps.stir={physics:p1.s, btn:b1, start:s1.s, mid, end:pEnd.s, st:end}; await page.screenshot({path:path.join(DIR, 'prod_after_stir.png')});
     C.stirWorks=p1.ok && !b1.disabled && !b1.on && s1.ok && mid.stir && mid.ext && mid.pears===4 && mid.lit && FIELDS.every(id=>mid.cfg[id]===DEF[id]) && pEnd.ok && /S: pears ×4 \(Stir\) done \(\d+ steps\) · Stir changed nothing$/.test(pEnd.s) && end.run===2 && end.fails===2 && end.noAuto && end.det===3 && !end.lit && !end.disabled && Math.abs(end.E-4.01)<0.05;
+    // --- (3а) 5.11: ползунок Zone — ширина запретной зоны (есть и в рабочей сборке)
+    { const zinfo=()=>page.evaluate(()=>{ const el=document.getElementById('zone'), v=document.getElementById('zoneVal'), chip=el? el.closest('.chip') : null, tchip=document.getElementById('thick').closest('.chip'), q=el? el.getBoundingClientRect() : {width:0};
+        return {exists:!!el, shown:q.width>0, min:el&&el.min, max:el&&el.max, step:el&&el.step, value:el&&el.value, label:v? v.textContent : null, chipText:chip? chip.textContent.trim() : null, title:chip? chip.title : '', thickTitle:tchip? tchip.title : '', zoneCoef:(typeof zoneCoef==='undefined'? null : zoneCoef), key:constsKey()}; });
+      const setZ=async z=>{ await page.evaluate(v=>{ const el=document.getElementById('zone'); el.value=String(v); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }, z); await sleep(600); };
+      const Z0=await zinfo();
+      await page.evaluate(()=>{ document.querySelector('button.ex[data-knot="trefoil"]').click(); }); await sleep(400); await setZ(20); const Z20=await zinfo(); await page.click('#play');
+      const pz=await waitStatus(/^P done/, 180000); const drawn=await page.evaluate(()=>({tube:tubeRadius/(0.5*thickCoef*unitLen()), fit:+_thickFit.toFixed(4), det:_detRobust(3)})); await page.screenshot({path:path.join(DIR, 'prod_zone20.png')});
+      await setZ(3); const Z3=await zinfo(); await page.click('#play'); const p3=await waitStatus(/^P done · Min: [\d.]+ \(1: /, 180000); await page.screenshot({path:path.join(DIR, 'prod_zone3.png')});
+      await page.reload(); await page.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(800); const ZR=await zinfo();
+      await setZ(1); const Z1=await zinfo();
+      // испорченное сохранённое значение (не число) — ползунок остаётся на ×1 (браузер поставил бы середину диапазона, ×10.5)
+      await page.evaluate(()=>{ const o=JSON.parse(localStorage.getItem('knotEditorSettings')||'{}'); o.zone='abc'; localStorage.setItem('knotEditorSettings', JSON.stringify(o)); });
+      await page.reload(); await page.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(800); const ZJ=await zinfo();
+      out.steps.zone={Z0, Z20:{label:Z20.label, zoneCoef:Z20.zoneCoef, key:Z20.key}, jam:pz.s, drawn, Z3:{label:Z3.label, key:Z3.key}, at3:p3.s, reloaded:{value:ZR.value, label:ZR.label, zoneCoef:ZR.zoneCoef}, back:{label:Z1.label, zoneCoef:Z1.zoneCoef, key:Z1.key}, junk:{value:ZJ.value, label:ZJ.label, zoneCoef:ZJ.zoneCoef}};
+      C.zoneSlider=Z0.exists && Z0.shown && Z0.min==='1' && Z0.max==='20' && Z0.step==='0.5' && Z0.value==='1' && Z0.label==='×1' && /^Zone/.test(Z0.chipText) && /forbidden zone/.test(Z0.title) && /×20 = 60 diameters/.test(Z0.title) && /3 diameters × Zone/.test(Z0.thickTitle) && Z0.zoneCoef===1 && !/Zone/.test(Z0.key);
+      C.zoneWorks=Z20.label==='×20' && Z20.zoneCoef===20 && pz.ok && /zone fits at 6\d% of the set width \(×1[123](\.\d)? of ×20\) · reduce Zone for the full width/.test(pz.s) && Math.abs(drawn.tube-1)<1e-9 && drawn.det===3 && Z3.label==='×3' && p3.ok && !/zone fits/.test(p3.s) &&
+        ZR.value==='3' && ZR.label==='×3' && ZR.zoneCoef===3 && Z1.label==='×1' && Z1.zoneCoef===1 && !/Zone/.test(Z1.key) && ZJ.value==='1' && ZJ.label==='×1' && ZJ.zoneCoef===1; }
     C.noConsoleErrors=log.pageErrors.length===0 && log.console.filter(m=>m.type==='error' && !/telemetry|ERR_FILE_NOT_FOUND|Failed to load resource|net::ERR/i.test(m.text)).length===0;
     // --- (3б) пока скрипты не загрузились: страница по https, ответ three.min.js задержан — разметка уже нарисована, а код страницы ещё не шёл. Полосы на экране быть не должно
     { const p2=await ctx.newPage(), ORG='https://site.test', three=fs.readFileSync(path.join(ROOT, 'test/node_modules/three/build/three.min.js')), orbit=fs.readFileSync(path.join(ROOT, 'test/node_modules/three/examples/js/controls/OrbitControls.js'));
@@ -98,6 +117,6 @@ function localThree(html){ const n0=html.length;
     if(isExp){ await page.goto('file://'+EXP); await page.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(800); const E0=await look(); out.steps.expControl={ver:E0.ver, strip:E0.strip, shown:E0.stripShown, fields:E0.fields.length, cfg:E0.cfg, words:E0.words};
       C.expBuildHasStrip=/-exp$/.test(E0.ver) && E0.strip && E0.stripShown && E0.fields.length===FIELDS.length && E0.words.test && E0.cfg.s2a===500 && E0.cfg.s2n===8 && E0.cfg.s2b===1; }   // и сохранённые тестовые значения экспериментальная сборка по-прежнему читает
   }catch(e){ out.error=String(e && e.stack || e).slice(0,800); }
-  out.errors=log; out.nChecks=Object.keys(C).length; out.ok=!out.error && out.nChecks>=(isExp? 12 : 11) && Object.keys(C).every(k=>C[k]===true);
+  out.errors=log; out.nChecks=Object.keys(C).length; out.ok=!out.error && out.nChecks>=(isExp? 14 : 13) && Object.keys(C).every(k=>C[k]===true);
   await browser.close(); console.log(JSON.stringify(out));
 })();
