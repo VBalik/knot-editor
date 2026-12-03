@@ -1,0 +1,103 @@
+// browser_prod.js — РАБОЧАЯ СБОРКА в настоящем Chromium (5.10-exp). НЕ через harness.js:  node test/browser_prod.js
+//   BP_PAGE=<файл> — другая страница (по умолчанию index.html), BP_DIR — папка для копии страницы и снимков (test/out/browser_prod).
+// Рабочая сборка (ветка v3, основной сайт) отличается от экспериментальной одной строкой — APP_VER_TAG='' — и текстом в #appVer;
+// тест делает из страницы такую копию сам (если она ещё экспериментальная) и проверяет то, что увидят посторонние люди:
+//   • номер версии без «-exp»; полосы «Stir test parameters» нет ни на экране, ни в DOM, полей s2* нет, слова «temporary» нет;
+//   • сохранённые в браузере тестовые значения Stir (от экспериментальной копии: у страниц с диска хранилище общее) не действуют —
+//     параметры раунда равны умолчаниям — и при сохранении обычных настроек не затираются; обычные настройки (Thick.) читаются;
+//   • подсказка кнопки Stir не называет полей полосы, числа в ней — умолчания страницы;
+//   • пока three.js ещё грузится (ответ задержан на 2.5 с), полосы на экране тоже нет: в разметке она скрыта (hidden); не видно и чипа Tight прежней физики;
+//   • страница с публичного адреса (https://site.test) после законченного счёта не шлёт телеметрию никуда — ни на свой сайт, ни на 127.0.0.1 посетителя;
+//     та же страница, открытая файлом, по-прежнему обращается к локальному серверу разработки (контроль); язык страницы — en;
+//   • панель 3D: под строкой кнопок сразу поле 3D (места от полосы не осталось), при 1280 и 1920 px без наложений;
+//   • трилистник → Physics → Stir: раунд идёт и кончается сам, итог «S: pears ×4 (Stir) …», узел тот же; ошибок консоли нет.
+// Та же копия без подмены тега (экспериментальная) должна полосу показывать — контроль, что тест различает сборки.
+'use strict';
+const fs=require('fs'), path=require('path'), {chromium}=require('playwright');
+const ROOT=path.resolve(__dirname, '..'), SRC=path.resolve(process.env.BP_PAGE||path.join(ROOT, 'index.html')), DIR=path.resolve(process.env.BP_DIR||path.join(ROOT, 'test/out/browser_prod'));
+const FIELDS=['s2n','s2a','s2z','s2w','s2v','s2l','s2e','s2b','s2p','s2j'], DEF={s2n:4, s2a:10, s2z:0, s2w:0.02, s2v:0.25, s2l:6, s2e:0.6, s2b:0, s2p:1, s2j:1};
+fs.mkdirSync(DIR, {recursive:true});
+const sleep=ms=>new Promise(r=>setTimeout(r, ms));
+function localThree(html){ const n0=html.length;
+  html=html.replace('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>', '<script src="file://'+path.join(ROOT, 'test/node_modules/three/build/three.min.js')+'"></script>')
+           .replace('<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>', '<script src="file://'+path.join(ROOT, 'test/node_modules/three/examples/js/controls/OrbitControls.js')+'"></script>');
+  if(html.length===n0) throw new Error('three.js script tags not found in the page'); return html; }
+(async ()=>{
+  const out={page:path.basename(SRC), steps:{}, checks:{}}; const C=out.checks;
+  const src=fs.readFileSync(SRC, 'utf8'), isExp=src.indexOf("const APP_VER_TAG='-exp';")>=0;
+  // рабочая копия: ровно то, что делает перенос в v3, — суффикс снят в двух местах
+  let prod=src; if(isExp){ const a=prod.split("const APP_VER_TAG='-exp';").length-1, b=(prod.match(/<span id="appVer">[0-9.]+-exp<\/span>/g)||[]).length; if(a!==1 || b!==1) throw new Error('version tag lines not found once: '+a+', '+b);
+    prod=prod.replace("const APP_VER_TAG='-exp';", "const APP_VER_TAG='';").replace(/(<span id="appVer">[0-9.]+)-exp(<\/span>)/, '$1$2'); }
+  out.madeFromExp=isExp;
+  const PROD=path.join(DIR, 'page_prod.html'), EXP=path.join(DIR, 'page_exp.html'); fs.writeFileSync(PROD, localThree(prod)); if(isExp) fs.writeFileSync(EXP, localThree(src));
+  const browser=await chromium.launch({headless:true, args:['--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--enable-webgl']});
+  const ctx=await browser.newContext({viewport:{width:1500, height:900}, deviceScaleFactor:1});
+  const log={console:[], pageErrors:[]}; const page=await ctx.newPage();
+  page.on('console', m=>{ const t=m.type(); if(t==='error' || t==='warning') log.console.push({type:t, text:m.text().slice(0,300)}); });
+  page.on('pageerror', e=>{ log.pageErrors.push(String(e && e.stack || e).slice(0,600)); });
+  page.on('dialog', async d=>{ try{ await d.dismiss(); }catch(e){} });
+  const teleLocal=[]; page.on('request', r=>{ const u=r.url(); if(/save-telemetry/.test(u)) teleLocal.push(u); });   // страница с диска: телеметрия идёт на локальный сервер разработки (его нет — отказ соединения)
+  const status=()=>page.evaluate(()=>document.getElementById('status').textContent);
+  const waitStatus=async(re, ms)=>{ const t=Date.now(); let s=''; while(Date.now()-t<ms){ s=await status(); if(re.test(s)) return {ok:true, ms:Date.now()-t, s}; await sleep(100); } return {ok:false, ms:Date.now()-t, s}; };
+  const SAVED={thick:'3', s2n:8, s2a:500, s2b:1, s2e:0.05, s2l:40};   // «наследство» экспериментальной копии в общем хранилище
+  const look=()=>page.evaluate(F=>{ const strip=document.getElementById('stirDbg'), body=document.body.innerText||'', b=document.getElementById('stir'), ver=document.getElementById('appVer');
+    const right=document.getElementById('right'), tb=right.querySelector('.topbar').getBoundingClientRect(), gl=document.getElementById('gl').getBoundingClientRect(), rr=right.getBoundingClientRect();
+    return {ver:ver.textContent, tag:window.__buildTag, strip:!!strip, stripShown:!!strip && strip.getBoundingClientRect().height>0, fields:F.filter(id=>!!document.getElementById(id)), words:{test:/Stir test parameters/i.test(body), temp:/\btemporary\b/i.test(body), exp:/-exp\b/.test(body)},
+      title:b.title, btn:{disabled:b.disabled, text:b.textContent, w:Math.round(b.getBoundingClientRect().width)}, cfg:window.__stirCfg(), thick:document.getElementById('thick').value,
+      lay:{tbBottom:Math.round(tb.bottom), glTop:Math.round(gl.top), glH:Math.round(gl.height), rightW:Math.round(rr.width), tbRight:Math.round(tb.right), docW:document.documentElement.scrollWidth, winW:innerWidth, docH:document.documentElement.scrollHeight, winH:innerHeight,
+        kids:Array.from(right.querySelector('.topbar').children).map(e=>{ const q=e.getBoundingClientRect(); return [Math.round(q.left), Math.round(q.right), Math.round(q.top), Math.round(q.bottom)]; })},
+      stored:(()=>{ try{ return JSON.parse(localStorage.getItem('knotEditorSettings')||'null'); }catch(e){ return 'err'; } })()}; }, FIELDS);
+  try{
+    // --- (1) рабочая копия с «наследством» в хранилище
+    await page.goto('file://'+PROD); await page.waitForFunction(()=>typeof window.__stirDbg==='function' && !!document.getElementById('gl'), null, {timeout:60000});
+    await page.evaluate(S=>{ localStorage.setItem('knotEditorSettings', JSON.stringify(S)); }, SAVED); await page.reload(); await page.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(800);
+    const L0=await look(); out.steps.load=L0; await page.screenshot({path:path.join(DIR, 'prod_1500.png')});
+    C.versionPlain=/^\d+\.\d\d$/.test(L0.ver) && L0.tag==='v'+L0.ver && !L0.words.exp;
+    C.noStrip=!L0.strip && !L0.stripShown && L0.fields.length===0 && !L0.words.test && !L0.words.temp;
+    C.savedTestValuesIgnored=FIELDS.every(id=>L0.cfg[id]===DEF[id]) && L0.thick==='3';   // тестовые значения не действуют, обычная настройка (Thick.) прочитана
+    C.tooltipNoFields=L0.title.length>200 && !/\bfields?\b|energy exit|background|on demand|Physics probes|test parameter/i.test(L0.title) && /pears/.test(L0.title) && /0\.6 of the rest energy/.test(L0.title) && /up to 8 rounds/.test(L0.title);
+    { const srep=await page.evaluate(()=>window.__srepCfg()), t=L0.title, c=L0.cfg; out.steps.tooltip={title:t, rounds:srep.rounds, lapsKnot:srep.lapsKnot};
+      C.tooltipFromDefaults=t.indexOf('pears: '+c.s2n+' short stretches')>=0 && t.indexOf('has fallen to '+c.s2e+' of the rest energy')>=0 && t.indexOf('up to '+c.s2l+' laps of the pears')>=0 && (srep.lapsKnot===0.5? /any other knot half a lap/.test(t) : t.indexOf('any other knot '+srep.lapsKnot+' of a lap')>=0) && t.indexOf('up to '+srep.rounds+' rounds')>=0; }
+    const fitsL=L=>L.lay.docW<=L.lay.winW && L.lay.docH<=L.lay.winH && L.lay.glTop-L.lay.tbBottom>=0 && L.lay.glTop-L.lay.tbBottom<=14 && L.lay.glH>300 && L.lay.kids.filter(k=>k[1]>k[0]).every((k,i,a)=>k[1]<=L.lay.tbRight+1 && (i===0 || k[0]>=a[i-1][1]-1 || k[2]>=a[i-1][3]-1));   // видимые элементы строки кнопок: в пределах панели, друг на друга не наезжают (скрытые — нулевого размера — не в счёт)
+    const layW={}; for(const [w, h] of [[1280, 800], [1920, 1080]]){ await page.setViewportSize({width:w, height:h}); await sleep(600); layW[w]=await look(); await page.screenshot({path:path.join(DIR, 'prod_'+w+'.png')}); }
+    await page.setViewportSize({width:1500, height:900}); await sleep(600); out.steps.layout={1280:layW[1280].lay, 1500:L0.lay, 1920:layW[1920].lay};
+    C.layoutNoGap=fitsL(L0) && fitsL(layW[1280]) && fitsL(layW[1920]);
+    // --- (2) обычная настройка сохраняется, тестовые значения в хранилище не затёрты
+    await page.evaluate(()=>{ const el=document.getElementById('thick'); el.value='5'; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }); await sleep(600);
+    const L1=await look(); out.steps.afterSave={stored:L1.stored, cfg:L1.cfg};
+    C.savedTestValuesKept=!!L1.stored && L1.stored!=='err' && L1.stored.thick==='5' && L1.stored.s2a===500 && L1.stored.s2n===8 && L1.stored.s2b===1 && L1.stored.s2e===0.05 && L1.stored.s2l===40 && FIELDS.every(id=>L1.cfg[id]===DEF[id]);
+    // --- (3) трилистник → Physics → Stir: раунд идёт и кончается сам (у настоящего узла — пол-обхода; раунд ничего не изменил — второй сам; две неудачи — конец)
+    await page.evaluate(()=>{ document.querySelector('button.ex[data-knot="trefoil"]').click(); }); await sleep(500); await page.click('#play');
+    const p1=await waitStatus(/^P done/, 120000); const b1=await page.evaluate(()=>{ const b=document.getElementById('stir'); return {disabled:b.disabled, on:b.classList.contains('on')}; });
+    await page.click('#stir'); const s1=await waitStatus(/^S \(Stir: 4 pears\) · round 1/, 20000); const mid=await page.evaluate(()=>({stir:!!_stir, ext:!!_rodExt, cfg:window.__stirCfg(), pears:(window.__stirDbg().sw||{pears:[]}).pears.length, lit:document.getElementById('stir').classList.contains('on')}));
+    const pEnd=await waitStatus(/^P done \(round 2 after S\)/, 180000); const end=await page.evaluate(()=>{ const d=window.__stirDbg(); return {run:d.run, fails:d.fails, noAuto:d.noAuto, det:_detRobust(3), E:+normE().toFixed(3), lit:document.getElementById('stir').classList.contains('on'), disabled:document.getElementById('stir').disabled}; });
+    out.steps.stir={physics:p1.s, btn:b1, start:s1.s, mid, end:pEnd.s, st:end}; await page.screenshot({path:path.join(DIR, 'prod_after_stir.png')});
+    C.stirWorks=p1.ok && !b1.disabled && !b1.on && s1.ok && mid.stir && mid.ext && mid.pears===4 && mid.lit && FIELDS.every(id=>mid.cfg[id]===DEF[id]) && pEnd.ok && /S: pears ×4 \(Stir\) done \(\d+ steps\) · Stir changed nothing$/.test(pEnd.s) && end.run===2 && end.fails===2 && end.noAuto && end.det===3 && !end.lit && !end.disabled && Math.abs(end.E-4.01)<0.05;
+    C.noConsoleErrors=log.pageErrors.length===0 && log.console.filter(m=>m.type==='error' && !/telemetry|ERR_FILE_NOT_FOUND|Failed to load resource|net::ERR/i.test(m.text)).length===0;
+    // --- (3б) пока скрипты не загрузились: страница по https, ответ three.min.js задержан — разметка уже нарисована, а код страницы ещё не шёл. Полосы на экране быть не должно
+    { const p2=await ctx.newPage(), ORG='https://site.test', three=fs.readFileSync(path.join(ROOT, 'test/node_modules/three/build/three.min.js')), orbit=fs.readFileSync(path.join(ROOT, 'test/node_modules/three/examples/js/controls/OrbitControls.js'));
+      const html=prod.replace('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js', ORG+'/three.min.js').replace('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js', ORG+'/OrbitControls.js');
+      await p2.route(ORG+'/**', async route=>{ const u=route.request().url();
+        if(u===ORG+'/' || u===ORG+'/index.html') return route.fulfill({status:200, contentType:'text/html; charset=utf-8', body:html});
+        if(u===ORG+'/three.min.js'){ await sleep(2500); return route.fulfill({status:200, contentType:'application/javascript', body:three}); }
+        if(u===ORG+'/OrbitControls.js') return route.fulfill({status:200, contentType:'application/javascript', body:orbit});
+        return route.fulfill({status:404, body:''}); });
+      const reqs=[]; p2.on('request', r=>reqs.push(r.url())); p2.on('dialog', async d=>{ try{ await d.dismiss(); }catch(e){} });
+      p2.goto(ORG+'/index.html').catch(()=>{}); await sleep(1300);
+      const snap=()=>p2.evaluate(()=>{ const s=document.getElementById('stirDbg'), body=document.body? (document.body.innerText||'') : ''; const tc=document.getElementById('tightChk'); return {ran:typeof window.__stirDbg==='function', strip:!!s, h:s? s.getBoundingClientRect().height : 0, words:/Stir test parameters|\btemporary\b/i.test(body), tight:/\bTight\b/.test(body) || (tc? tc.getBoundingClientRect().width : 0)>0, lang:document.documentElement.lang, ver:(document.getElementById('appVer')||{}).textContent}; });
+      const early=await snap(); await p2.screenshot({path:path.join(DIR, 'prod_early.png')}).catch(()=>{});
+      await p2.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(300); const late=await snap();
+      // публичный адрес: трилистник → Physics до конца; ни одного запроса телеметрии (ни на свой сайт, ни на localhost посетителя)
+      await p2.evaluate(()=>{ document.querySelector('button.ex[data-knot="trefoil"]').click(); }); await sleep(500); await p2.click('#play');
+      let pubEnd=''; { const t=Date.now(); while(Date.now()-t<120000){ pubEnd=await p2.evaluate(()=>document.getElementById('status').textContent); if(/^P done/.test(pubEnd)) break; await sleep(200); } } await sleep(1500);
+      const tele=reqs.filter(u=>/save-telemetry|last-telemetry|127\.0\.0\.1|localhost/.test(u)), foreign=reqs.filter(u=>u.indexOf(ORG+'/')!==0 && !/^(data|blob):/.test(u) && !/^https:\/\/(fonts\.googleapis\.com|fonts\.gstatic\.com|cdnjs\.cloudflare\.com|cdn\.jsdelivr\.net)\//.test(u));   /* шрифт и three.js (его же грузят воркеры параллельной серии) — штатные запросы страницы; всё прочее — нет */ await p2.close();
+      out.steps.early={early, late}; out.steps.publicHost={status:pubEnd, requests:reqs.length, tele, foreign, localTele:teleLocal.length};
+      C.noStripBeforeScripts=!early.ran && early.h===0 && !early.words && !early.tight && /^\d+\.\d\d$/.test(early.ver||'') && late.ran && !late.strip && !late.words && !late.tight && late.lang==='en';
+      C.noTelemetryFromPublicHost=/^P done/.test(pubEnd) && tele.length===0 && foreign.length===0 && teleLocal.length>0 && teleLocal.every(u=>/^http:\/\/127\.0\.0\.1:8742\/save-telemetry$/.test(u)); }
+    // --- (4) контроль: экспериментальная копия той же страницы полосу показывает (тест различает сборки)
+    if(isExp){ await page.goto('file://'+EXP); await page.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(800); const E0=await look(); out.steps.expControl={ver:E0.ver, strip:E0.strip, shown:E0.stripShown, fields:E0.fields.length, cfg:E0.cfg, words:E0.words};
+      C.expBuildHasStrip=/-exp$/.test(E0.ver) && E0.strip && E0.stripShown && E0.fields.length===FIELDS.length && E0.words.test && E0.cfg.s2a===500 && E0.cfg.s2n===8 && E0.cfg.s2b===1; }   // и сохранённые тестовые значения экспериментальная сборка по-прежнему читает
+  }catch(e){ out.error=String(e && e.stack || e).slice(0,800); }
+  out.errors=log; out.nChecks=Object.keys(C).length; out.ok=!out.error && out.nChecks>=(isExp? 12 : 11) && Object.keys(C).every(k=>C[k]===true);
+  await browser.close(); console.log(JSON.stringify(out));
+})();
