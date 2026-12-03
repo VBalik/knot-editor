@@ -57,9 +57,9 @@
     out.swell={steps:k, swellSteps:sw, firstFull, cutInSwell, reason:rod().endReason, infl:_inflate, thickFit:+_thickFit.toFixed(4), cuts:window.__calmCfg().cuts-c0, det:[knotDet, _detRobust(3)]};
     checks.swell=sw>=5 && !cutInSwell && !H.running() && out.swell.det[0]===out.swell.det[1] && (out.swell.reason!=='settled' || (out.swell.infl===1 && out.swell.thickFit===1 && k-firstFull>=SHAPE.win)); }   // окно сторожа — целиком при полной толщине
 
-  // stir: во время раунда Stir сторож молчит (раунд кончается своими правилами)
+  // stir: во время раунда Stir сторож молчит (раунд кончается своими правилами); 5.07-exp: Stir 3 (волны без силы) убран — раунд Stir 1
   { fresh(()=>H.clickPreset('trefoil'), 1, 5); seeded(13, ()=>H.play()); runEnd(100000); const c0=window.__calmCfg().cuts;
-    seeded(14, ()=>{ window.__stirSet([3]); window.__knotStir(300); }); out.stir={stir:!!_stir, i:_sw? _sw.i : -1, cuts:window.__calmCfg().cuts-c0, running:H.running()};
+    seeded(14, ()=>{ window.__stirSet([1]); window.__knotStir(300); }); out.stir={stir:!!_stir, i:_sw? _sw.i : -1, cuts:window.__calmCfg().cuts-c0, running:H.running()};
     if(_stir) H.play(); checks.stir=out.stir.stir && out.stir.i===300 && out.stir.cuts===0 && out.stir.running; }
 
   // resume: Stop посреди попытки и Resume — окно сторожа набирается заново (новое ядро), попытка доходит до конца

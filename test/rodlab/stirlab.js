@@ -333,12 +333,20 @@ function runPear(ctx, cfg) {
       if (go && n >= off + capP) break;
     }
     if (!circle && rod.done && isCircle(rod.x)) circle = true;
-    MX.probes++; MX.free += n; if (go) MX.go++; MX.since = 0; acc = Infinity; travel = Infinity; fs = 1;
+    MX.probes++; MX.free += n; if (go) MX.go++; MX.since = 0; acc = Infinity; travel = Infinity; fs = 1; jhold = k + jwait;
     const Ee = lab.normE(rod.x); MX.lastX = shadowMin(rod.x); MX.log.push([k, n, +E0p.toFixed(1), +Ee.toFixed(2), MX.lastX, go ? 1 : 0, rod.done ? 1 : 0]);
     if (circle) { MX.why = 'circle'; return true; }
     return false;
   };
   const fade = cfg.fade || null, pulse = cfg.pulse || null; let gain = 1, gainSum = 0, gainOff = 0;
+  // jam:{d, r0, r1, tau, wait, chk} — «груши по требованию» (5.07-exp; то же правило — JAM в rodPear страницы): амплитуда груш A и зона Z умножаются на
+  // gJ = clamp((ρ − r1)/(r0 − r1), 0, 1), где ρ — сглаженная (время tau шагов) зажатость: доля вершин, рядом с которыми (ближе d·s) есть чужая прядь —
+  // вершина дальше max(a0, π·s/L0) рёбер по нити (мера не зависит от числа вершин и толщины). Первые wait шагов хода и после каждой пробы P ρ не меряется.
+  // Нить зажата (плотное начало узла Хакена: ρ ≈ 0.2–0.35) — груши в полную силу; пряди разошлись (ρ → 0) — груш нет, остаётся одно стандартное
+  // самоотталкивание (нужен bg = 1: список пар тогда полный).
+  const jam = cfg.jam || null, jd2 = jam ? Math.pow((jam.d === undefined ? 1.5 : jam.d) * s, 2) : 0, jr0 = jam ? (jam.r0 === undefined ? 0.10 : jam.r0) : 0, jr1 = jam ? (jam.r1 === undefined ? 0.03 : jam.r1) : 0, jtau = jam ? (jam.tau || 200) : 0, jchk = jam ? (jam.chk || 1) : 0;
+  const jwait = jam ? (jam.wait === undefined ? 100 : jam.wait) : 0, jarc = jam ? Math.max(a0, Math.ceil(Math.PI * s / L0)) : 0, jmk = jam ? new Uint8Array(N) : null; let jhold = jwait;
+  let gJ = 1, rhoS = -1, gJSum = 0, gJZero = 0, jamStopped = false; const jlog = [];
   for (; k < steps && !out(ctx); k++) {
     const kk = k0 + k;
     if (fade && k % (fade.chk || 50) === 0) { const X0 = fade.X0 || 30, X = shadowMin(rod.x, X0 + 1); gain = X >= X0 ? 1 : Math.max(fade.min === undefined ? 0.003 : fade.min, Math.pow(X / X0, fade.p === undefined ? 2 : fade.p)); }
@@ -366,7 +374,7 @@ function runPear(ctx, cfg) {
     if (K) {
       for (let q = 0; q < K; q++) cen[q] = c0[q] + dirs[q] * kk * vk[q];
       pearEnvelope(p, N, cen, K, h, shape);
-      for (let i = 0; i < N; i++) { const q = p[i]; inp[i] = q !== 0 ? 1 : 0; if (q > 0) { av[i] = A * q; pe[i] = q; lam[i] = 1 + Z * q; } else { av[i] = lobe * bg * q; pe[i] = 0; lam[i] = 1; } }
+      for (let i = 0; i < N; i++) { const q = p[i]; inp[i] = q !== 0 ? 1 : 0; if (q > 0) { av[i] = A * gJ * q; pe[i] = q; lam[i] = 1 + Z * gJ * q; } else { av[i] = lobe * bg * q; pe[i] = 0; lam[i] = 1; } }
     }
     if (acc > 0.5 * skin || (moving && travel >= 1)) {
       const x = rod.x; rc = Math.max(rc0, rcRg ? rcRg * gyr(x) : 0); skin = Math.max(2 * L0, 0.15 * rc); let Rmax = 0;
@@ -378,6 +386,15 @@ function runPear(ctx, cfg) {
       pearListBuild(x, N, a0, Rv, Rmax, P); acc = 0; travel = 0;
     }
     pearForceList(rod.x, c, rc, W, bg, av, lam, pe, inp, ballB, ballR, F, P); pairsSum += P.n; rcSum += rc / L0;
+    if (jam) {
+      if (k % jchk === 0 && k >= jhold) { const x = rod.x, ij = P.ij; jmk.fill(0);
+        for (let q = 0; q < P.n; q++) { const ia = ij[2 * q], ib = ij[2 * q + 1], a = 3 * ia, b = 3 * ib, dx = x[a] - x[b], dy = x[a + 1] - x[b + 1], dz = x[a + 2] - x[b + 2]; if (dx * dx + dy * dy + dz * dz < jd2) { let da = ib - ia; if (da < 0) da = -da; if ((da > N - da ? N - da : da) > jarc) { jmk[ia] = 1; jmk[ib] = 1; } } }
+        let c2 = 0; for (let i = 0; i < N; i++) c2 += jmk[i];
+        const rho = c2 / N; rhoS = rhoS < 0 ? rho : rhoS + (rho - rhoS) * Math.min(1, jchk / jtau); gJ = rhoS >= jr0 ? 1 : rhoS <= jr1 ? 0 : (rhoS - jr1) / (jr0 - jr1);
+        if (cfg.jamLog && k % cfg.jamLog === 0) jlog.push([k, +rhoS.toFixed(3), +gJ.toFixed(2)]); }
+      gJSum += gJ; if (gJ === 0) gJZero++;
+      if (cfg.jamStop && gJ === 0 && k > 0) { jamStopped = true; break; }      // опыт «время до расцепления»: ход кончается, как только груши встали
+    }
     tF += process.hrtime.bigint() - t0;
     if (fs * gain < 1) { const g = fs * gain; for (let q = 0; q < 3 * N; q++) F[q] *= g; }
     gainSum += gain;
@@ -395,6 +412,7 @@ function runPear(ctx, cfg) {
   ctx.steps += k + MX.free; ctx.lastShift = shiftR(x0, rod.x);
   const r = { drvSteps: k, rej: rej, shiftR: ctx.lastShift, Edrv: +lab.normE(rod.x).toFixed(3), loose: loose }; if (cfg.trace) r.trace = trace;
   if (fade || pulse) { r.gainSteps = gainOff; r.gainMean = +(gainSum / Math.max(1, k - gainOff)).toFixed(3); }
+  if (jam) { r.jamMean = +(gJSum / Math.max(1, k)).toFixed(3); r.jamZero = gJZero; r.rho = +rhoS.toFixed(3); if (jamStopped) r.jamStopped = true; if (cfg.jamLog) r.jamLog = jlog; }
   if (mix) { r.probes = MX.probes; r.freeSteps = MX.free; r.probesGo = MX.go; r.mixWhy = MX.why; if (cfg.mixLog) r.mixLog = MX.log; ctx.freeSteps = (ctx.freeSteps || 0) + MX.free; if (MX.why === 'circle') r.loose = true; }
   if (k) { r.pairs = Math.round(pairsSum / k); r.builds = P.builds; r.rcMean = +(rcSum / k).toFixed(1); r.msForce = +(Number(tF) / 1e6 / k).toFixed(3); r.extLow = extLow; r.extMin = +extMin.toPrecision(3); r.extZero = extZero; }
   return r;
