@@ -9,14 +9,20 @@
 // НЕ через harness.js:   node test/browser_smoke.js        (страница — index.html; BS_PAGE=<файл> — другая; BS_DIR=<папка> — куда класть копию страницы
 // и снимки, по умолчанию test/out/browser_smoke/; нужен пакет playwright с Chromium: в облачной сессии он установлен заранее, на Mac — npm i playwright).
 // 5.04-exp: вид 3D за размером узла — кольцо радиуса 66 (распутанный узел Хакена) видно целиком (ring66.png), кадр идёт за раздувающимся узлом и не сбрасывает зум (unknot_ring.png).
+// 5.09-exp: полей десять, новый порядок (pears, strength, zone, width, speed, laps, energy exit, background, Physics probes, on demand), умолчания: background 0,
+// laps 6, energy exit 0.6 (строка умолчаний полей «4,10,0,0.02,0.25,6,0.6,0,1,1»); сценарии, которым нужен фон (груши по требованию, долгий раунд на трилистнике
+// с пометкой «on self-repulsion»), ставят background = 1 полем; новые сценарии — раунд с умолчаниями (без фона) на запутанном тривиальном узле идёт и кончается
+// сам по энергии (energyExitOwnEnd), поле energy exit, набранное посреди раунда, действует со следующей проверки (energyExitLive); energy exit переживает
+// перезагрузку (в настройках только изменённые значения); 33 проверки.
 'use strict';
 const path=require('path'), fs=require('fs');
 const { chromium }=require('playwright');
 const ROOT=path.resolve(__dirname, '..'), DIR=process.env.BS_DIR? path.resolve(process.env.BS_DIR) : path.join(ROOT, 'test/out/browser_smoke');
 const SRC=process.env.BS_PAGE? path.resolve(process.env.BS_PAGE) : path.join(ROOT, 'index.html'), COPY=path.join(DIR, 'page.html');
-const FIELDS=['s2n','s2a','s2z','s2w','s2v','s2b','s2l','s2p','s2j'];   // поля полосы тестовых параметров в порядке разметки (id прежние, с 5.07-exp)
-const LABELS=['pears','strength','zone','width','speed','background','laps','Physics probes','on demand'];   // 5.08-exp: подписи словами (было n A Z w v bg laps P J)
-const NCHECKS=31;   // 5.08-exp: 31 проверка (было 28)
+const FIELDS=['s2n','s2a','s2z','s2w','s2v','s2l','s2e','s2b','s2p','s2j'];   // поля полосы тестовых параметров в порядке разметки (id прежние, с 5.07-exp; 5.09-exp: новое поле s2e, laps — перед energy exit и background)
+const LABELS=['pears','strength','zone','width','speed','laps','energy exit','background','Physics probes','on demand'];   // 5.08-exp: подписи словами (было n A Z w v bg laps P J); 5.09-exp: десять полей
+const DEFAULTS='4,10,0,0.02,0.25,6,0.6,0,1,1';   // 5.09-exp: умолчания полей в порядке разметки (background 0 — было 1, laps 6 — было 40, energy exit 0.6 — новое)
+const NCHECKS=33;   // 5.08-exp: 31 проверка (было 28); 5.09-exp: 33
 const GONE=['stir1','stir2','stir3','s3n','s3a','s3w','s3v','s3b','s3l'];   // 5.07-exp: Stir 3 убран; 5.08-exp: Stir 1 убран, Stir 2 стал кнопкой #stir
 fs.mkdirSync(DIR, {recursive:true});
 const sleep=ms=>new Promise(r=>setTimeout(r, ms));
@@ -64,8 +70,9 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
       await page.mouse.move(5, 5); await sleep(350); const dim0=await look(); const r=await page.evaluate(()=>{ const q=document.getElementById('stir').getBoundingClientRect(); return {x:q.left+q.width/2, y:q.top+q.height/2}; });
       await page.mouse.move(r.x, r.y); await sleep(350); const dim1=await look(); await page.mouse.move(5, 5); await sleep(100);
       out.steps.disabledHover={idle:dim0, hover:dim1}; C.disabledHoverSame=dim0.disabled && !dim0.hover && dim1.hover && /gradient/.test(dim0.bg) && dim0.bg===dim1.bg && dim0.filter===dim1.filter && dim0.border===dim1.border && dim0.shadow===dim1.shadow; }
-    C.debugFields=fields.every(f=>!f.missing && f.type==='number' && f.vis && f.title.length>10) && fields.map(f=>f.label).join('|')===LABELS.join('|') && fields.map(f=>f.value).join(',')==='4,10,0,0.02,0.25,1,40,1,1' &&
-      fields[0].min==='4' && fields[0].max==='8' && fields[0].step==='2' && gone.inputs===FIELDS.length && JSON.stringify(Object.keys(out.steps.load.cfg).sort())===JSON.stringify(FIELDS.slice().sort()) &&
+    C.debugFields=fields.every(f=>!f.missing && f.type==='number' && f.vis && f.title.length>10) && fields.map(f=>f.label).join('|')===LABELS.join('|') && fields.map(f=>f.value).join(',')===DEFAULTS &&
+      fields[0].min==='4' && fields[0].max==='8' && fields[0].step==='2' && fields[6].min==='0.05' && fields[6].max==='1' && fields[6].step==='0.05' && /^Stir: energy exit/.test(fields[6].title) && /^Stir: background — 0: only the pears push/.test(fields[7].title) &&
+      out.steps.load.cfg.s2b===0 && out.steps.load.cfg.s2l===6 && out.steps.load.cfg.s2e===0.6 && out.steps.load.ver==='5.09-exp' && gone.inputs===FIELDS.length && JSON.stringify(Object.keys(out.steps.load.cfg).sort())===JSON.stringify(FIELDS.slice().sort()) &&
       /Stir test parameters/.test(strip.text) && /temporary/i.test(strip.text) && /^Test parameters of Stir \(temporary/.test(strip.title);
     // --- 5.08-exp: ЧИСЛО ГРУШ — чётное 4…8. Поле принимает 4, 6, 8; другое значение приводится к допустимому: целая часть, нечётное — вверх до чётного, затем пределы
     //     (5 → 6, 7 → 8, 6.9 → 6, 3 → 4, 9 → 8); стрелки поля шагают через 2; люк стенда — то же правило, не число — значение прежнее
@@ -113,6 +120,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
           if(!_stir || performance.now()-t0>ms){ r.ok=false; res(r); return; } setTimeout(poll, 4); })(); }), [want, i0, ms]);
       const typeJ=async(v, focus)=>{ if(focus) await page.focus('#s2j'); await page.keyboard.press('Control+A'); await page.keyboard.type(String(v)); await page.keyboard.press('Tab');
         return page.evaluate(()=>({cfg:window.__stirCfg().s2j, val:document.getElementById('s2j').value, i:_sw? _sw.i : -1, stir:!!_stir, focused:document.activeElement && document.activeElement.id})); };
+      const jDef=await page.evaluate(()=>window.__stirCfg()); await setField('s2b', 1);   // 5.09-exp: «по требованию» действует только при фоне — фон полем (умолчание 0); долгий раунд на трилистнике ниже тоже идёт с фоном (пометка «on self-repulsion»)
       const jl=await page.evaluate(()=>{ const el=document.getElementById('s2j'), lb=el.closest('label'); return {label:lb? lb.textContent.trim() : null, title:el.title, cfg:window.__stirCfg(), jam:window.__jamCfg()}; });
       await page.click('#stir'); const jA=await jamPoll('idle1', -1, 30000);
       const t0=await typeJ(0, false); const jB=await jamPoll('off', t0.i, 20000);
@@ -122,25 +130,34 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
       if(!/^P done/.test(jX)){ await page.click('#play'); jP=await waitStatus(/^P done/, 180000); }   // после Stop — P до покоя (если раунд кончился сам, P уже прошла)
       const bJ=await btns();
       out.steps.pearsOnDemand={field:{label:jl.label, title:jl.title.slice(0,120)}, cfg0:{s2j:jl.cfg.s2j, s2b:jl.cfg.s2b, s2v:jl.cfg.s2v}, jam:jl.jam, idle:jA, typed0:t0, off:jB, typed1:t1, back:jC, afterStop:jX, rest:jP.s.slice(0,100)};
-      C.pearsOnDemand=jl.label==='on demand' && /on demand/.test(jl.title) && jl.cfg.s2j===1 && jl.cfg.s2b===1 && jl.cfg.s2v===0.25 &&
+      C.pearsOnDemand=jl.label==='on demand' && /on demand/.test(jl.title) && /\(only with background = 1\)/.test(jl.title) && jDef.s2b===0 && jDef.s2j===1 && jl.cfg.s2j===1 && jl.cfg.s2b===1 && jl.cfg.s2v===0.25 &&
         jA.ok && jA.n>=2 && jA.idle>=1 && jA.idle<jA.n && jA.slowed===0.01 && jA.focus==='s2j' && /^S \(Stir: 4 pears on self-repulsion\) · round 1 · pears idle$/.test(jA.words) && /^S \(Stir: 4 pears on self-repulsion\) · round 1 · pears idle · /.test(jA.full) &&   // первый шаг — в полную силу (idle < n), потом груши встали
         t0.cfg===0 && t0.val==='0' && t0.stir && jB.ok && jB.stir && t1.cfg===1 && t1.val==='1' && t1.stir && jC.ok && jC.stir && jC.idle>jB.idle && jC.n>jB.n &&
         /^S cancelled/.test(jC.stopped||'') && jC.stirAfter===false && /^S cancelled/.test(jX) && jP.ok && lit(bJ)==='0' && vis(bJ)==='1'; }
     // --- поле действует: груши медленнее (раунд дольше — успеть сменить поля, снять экран и сменить размер окна на занятой машине)
     // Сценарии ниже до «груш без фона» держат долгий раунд на трилистнике — им нужны ДЕЙСТВУЮЩИЕ груши: при on demand 1 они на трилистнике встают
     // (см. pearsOnDemand), узел под простым самоотталкиванием замирает, и сторож stirStalled кончает раунд через 1200 шагов. Поэтому on demand 0 — явно, полем; 1 возвращается перед грушами без фона
-    await setField('s2j', 0); await setField('s2v', 0.01); const cfgSlow=await page.evaluate(()=>window.__stirCfg()); C.fieldApplies=cfgSlow.s2v===0.01 && cfgSlow.s2n===4 && cfgSlow.s2j===0;   // самый медленный ход груш — обход трилистника (N≈260) в 26 тысяч шагов
+    // 5.09-exp (разбор нестабильности): долгий раунд на трилистнике обрывал сторож замирания раунда (stirStalled: за 400 шагов ни одна вершина не сдвинулась на 1 % радиуса) —
+    //     у трилистника под медленными грушами это наступает на 3600–4000 шаге (и на странице 5.08 тоже: стенд, без смены полей), а сценарии ниже до «release» на быстрой
+    //     машине длятся дольше; раунд кончался посреди них, и следующие проверки читали чужой раунд. Сторож к проверкам не относится — на это время он выключен обёрткой
+    //     глобальной функции страницы (флаг __noStall), после «release» включён снова
+    await page.evaluate(()=>{ window.__stallOrig=stirStalled; window.__noStall=true; stirStalled=function(W){ return window.__noStall? false : window.__stallOrig(W); }; });
+    const lapsKnot0=await page.evaluate(()=>{ const v=window.__srepCfg().lapsKnot; window.__srepCfg({lapsKnot:2}); return v; });   // 5.09-exp: настоящему узлу раунд — пол-обхода (SREP.lapsKnot = 0.5), а этому сценарию нужен раунд, который переживёт все проверки «на ходу» и смены размера окна: на время долгого раунда — два обхода, после «release» значение страницы возвращается
+    await setField('s2j', 0); await setField('s2v', 0.01); const cfgSlow=await page.evaluate(()=>window.__stirCfg()); C.fieldApplies=cfgSlow.s2v===0.01 && cfgSlow.s2n===4 && cfgSlow.s2j===0;   // самый медленный ход груш — обход трилистника (N≈260) в 26 тысяч шагов (раунд этого сценария — два обхода, см. выше)
     // раскладка груш (5.08-exp): K груш, груша k стартует в k·N/K, чётные идут вперёд (+1), нечётные назад (−1) с одной скоростью — значит, в любой момент
     // c_k − c_0 ≡ k·N/K у чётных и c_k + c_0 ≡ k·N/K у нечётных (по модулю N); fresh — сразу после раскладки: c_k = k·N/K точно
-    const pearsLaid=(sw, n, K, fresh)=>{ if(!sw || !Array.isArray(sw.pears) || sw.pears.length!==K) return false; const c0=sw.pears[0].c, md=x=>{ x=((x%n)+n)%n; return Math.min(x, n-x); };
-      return sw.pears.every((q, k)=>q.dir===(k%2? -1 : 1) && (fresh? Math.abs(q.c-k*n/K)<1e-9 : md((k%2? q.c+c0 : q.c-c0)-k*n/K)<1e-6)); };
+    // 5.09-exp: раскладка раунда r сдвинута на долю sh = frac(0.618·(r − 1)) промежутка: груша k стартует в (k + sh)·N/K, поэтому у нечётных c_k + c_0 ≡ (k + 2·sh)·N/K;
+    //     сдвиг раунда страница отдаёт в sw.sh — он сверяется с номером раунда там, где номер известен (shOf)
+    const shOf=r=>{ const x=0.6180339887*(r-1); return x-Math.floor(x); };
+    const pearsLaid=(sw, n, K, fresh)=>{ if(!sw || !Array.isArray(sw.pears) || sw.pears.length!==K) return false; const c0=sw.pears[0].c, sh=sw.sh||0, md=x=>{ x=((x%n)+n)%n; return Math.min(x, n-x); };
+      return sw.pears.every((q, k)=>q.dir===(k%2? -1 : 1) && (fresh? Math.abs(q.c-(sh? ((k+sh)*n/K)%n : k*n/K))<1e-9 : md((k%2? q.c+c0 : q.c-c0)-(k%2? k+2*sh : k)*n/K)<1e-6)); };
     // --- Stir: горит, статус называет Stir, шаги идут, груши разложены по правилу
     await page.click('#stir'); const s2=await waitStatus(/^S \(Stir: 4 pears on self-repulsion\) · round 1/, 20000); const b2=await btns();
     const st2a=await page.evaluate(()=>({step:stepCounter, i:_sw? _sw.i : -1, running, stir:!!_stir, n:N, sw:window.__stirDbg().sw, lit:window.__stirDbg().lit, ext:!!_rodExt, mul:!!_rodMul, kind:_rpKind, play:document.getElementById('play').textContent})); await sleep(700);
     const st2b=await page.evaluate(()=>({step:stepCounter, i:_sw? _sw.i : -1, E:_ePrev})); C.buttonStaysPutInRound=xs(b2)===xs(b0);
     out.steps.stir={status:s2.s, ms:s2.ms, buttons:b2, a:Object.assign({}, st2a, {sw:{i:st2a.sw && st2a.sw.i, pears:st2a.sw && st2a.sw.pears, lead:st2a.sw && st2a.sw.lead, on:st2a.sw && st2a.sw.on, set0:st2a.sw && st2a.sw.set0, vg:st2a.sw && st2a.sw.vg}}), b:st2b};
     C.stirLit=s2.ok && lit(b2)==='1' && vis(b2)==='1' && st2a.running && st2a.stir && st2a.ext && !st2a.mul && st2a.kind===3 && st2a.play==='Stop' && st2a.lit.join()==='1' &&
-      !!st2a.sw && st2a.sw.lead===1 && st2a.sw.set0.join()==='1' && st2a.sw.on.length===1 && st2a.sw.vg===0.01 && pearsLaid(st2a.sw, st2a.n, 4, false);
+      !!st2a.sw && st2a.sw.lead===1 && st2a.sw.set0.join()==='1' && st2a.sw.on.length===1 && st2a.sw.vg===0.01 && st2a.sw.sh===0 && pearsLaid(st2a.sw, st2a.n, 4, false);   // первый раунд на узле (раунд груш по требованию отменён — не считается): сдвига нет
     C.stirStepsAdvance=st2b.i>st2a.i && st2a.i>=0;
     // --- 5.08-exp: ПОЛЕ, НАБРАННОЕ ПОСРЕДИ РАУНДА, ДЕЙСТВУЕТ СРАЗУ, раунд идёт дальше.
     //     strength: добавка груши A·p (массив _prAv) пересчитана в самом обработчике поля — её наибольшее значение ≈ A (p в центре груши ≈ 1)
@@ -197,33 +214,33 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     C.layoutFits=fits(layout, true) && layout.docH<=layout.winH && fits(layW[1280], false) && fits(layW[1920], true) && layW[1920].strip.labelRows===1 && layBack.stir;
     // --- нажатие во время раунда: груши отпущены, раунд кончается обычным путём («released»), P до «P done», кнопка не горит
     await page.click('#stir'); const afterRel=await page.evaluate(()=>({stir:!!_stir, sw:!!_sw, ext:!!_rodExt, mul:!!_rodMul, noAuto:_stirNoAuto, lit:window.__stirDbg().lit}));
-    const pEnd=await waitStatus(/^P done \(round 1 after S\)/, 120000); const b4=await btns();
+    const pEnd=await waitStatus(/^P done \(round 1 after S\)/, 120000); const b4=await btns(); await page.evaluate((v)=>{ window.__noStall=false; stirStalled=window.__stallOrig; window.__srepCfg({lapsKnot:v}); }, lapsKnot0);
     out.steps.release={after:afterRel, status:pEnd.s, ms:pEnd.ms, buttons:b4};
     C.releaseEndsRound=!afterRel.stir && !afterRel.sw && !afterRel.ext && !afterRel.mul && afterRel.noAuto && afterRel.lit.length===0 && pEnd.ok && / · S: pears ×4 on self-repulsion \(Stir\) released \(\d+ steps\)/.test(pEnd.s) && lit(b4)==='0' && vis(b4)==='1';
-    // --- раунд до собственного конца (быстрые груши: обход за N/2 шагов, у трилистника — один обход), затем P; автоповтора у трилистника нет
+    // --- раунд до собственного конца (быстрые груши: обход за N/2 шагов, у трилистника — пол-обхода), затем P. 5.09-exp: раунд ничего не изменил — это неудача, следующий раунд (с другой раскладкой груш) стартует сам; вторая неудача подряд — конец цепочки
     await setField('s2v', 2);
     // статус раунда и вид кнопки снимаются одним опросом внутри страницы (каждые 4 мс): на быстрой машине весь раунд — 131 шаг — короче, чем два обращения теста к странице подряд
     const capN=page.evaluate(()=>new Promise(res=>{ const t0=performance.now(); (function poll(){ const st=document.getElementById('status').textContent;
       if(/^S \(Stir: /.test(st)){ res({ok:true, s:st, lit:['stir'].map(id=>{ const b=document.getElementById(id); return (b.classList.contains('on') && b.getAttribute('aria-pressed')==='true')? 1 : 0; }).join('')}); return; }
       if(performance.now()-t0>20000){ res({ok:false, s:st, lit:''}); return; } setTimeout(poll, 4); })(); }));
-    await page.click('#stir'); const sN=await capN; const bN=sN.lit; const pN=await waitStatus(/^P done \(round 2 after S\)/, 120000); const bN2=await btns();
-    out.steps.natural={start:sN.s, lit:bN, end:pN.s, ms:pN.ms, buttons:bN2}; C.naturalEnd=sN.ok && bN==='1' && pN.ok && /S: pears ×4 on self-repulsion \(Stir\) done \(\d+ steps\)/.test(pN.s) && lit(bN2)==='0' && vis(bN2)==='1';
+    await page.click('#stir'); const sN=await capN; const bN=sN.lit; const pN=await waitStatus(/^P done \(round 3 after S\)/, 120000); const bN2=await btns(); const dN=await page.evaluate(()=>{ const d=window.__stirDbg(); return {run:d.run, fails:d.fails, lower:d.lower, noAuto:d.noAuto, round:d.round, lapsKnot:window.__srepCfg().lapsKnot}; });
+    out.steps.natural={start:sN.s, lit:bN, end:pN.s, ms:pN.ms, buttons:bN2, dbg:dN}; C.naturalEnd=sN.ok && bN==='1' && pN.ok && /S: pears ×4 on self-repulsion \(Stir\) done \(\d+ steps\) · Stir changed nothing$/.test(pN.s) && lit(bN2)==='0' && vis(bN2)==='1' && dN.run===2 && dN.fails===2 && dN.lower===false && dN.noAuto && dN.round===3 && dN.lapsKnot===0.5;
     // --- Stop посреди раунда — отмена
-    await setField('s2v', 0.01); await page.click('#stir'); const sC=await waitStatus(/^S \(Stir: 4 pears on self-repulsion\) · round 3/, 20000); const bC=await btns();
+    await setField('s2v', 0.01); await page.click('#stir'); const sC=await waitStatus(/^S \(Stir: 4 pears on self-repulsion\) · round 4/, 20000); const bC=await btns();
     await page.click('#play'); const sX=await status(); const bX=await btns(); const stX=await page.evaluate(()=>({stir:!!_stir, running, ext:!!_rodExt, mul:!!_rodMul, play:document.getElementById('play').textContent, round:_spRound}));
-    out.steps.cancel={mid:sC.s, litMid:lit(bC), status:sX, buttons:bX, st:stX}; C.cancel=sC.ok && lit(bC)==='1' && sX==='S cancelled · Physics runs P from this shape' && lit(bX)==='0' && vis(bX)==='1' && !stX.stir && !stX.running && !stX.ext && !stX.mul && stX.play==='Physics' && stX.round===2;
+    out.steps.cancel={mid:sC.s, litMid:lit(bC), status:sX, buttons:bX, st:stX}; C.cancel=sC.ok && lit(bC)==='1' && sX==='S cancelled · Physics runs P from this shape' && lit(bX)==='0' && vis(bX)==='1' && !stX.stir && !stX.running && !stX.ext && !stX.mul && stX.play==='Physics' && stX.round===3;
     // --- первый кадр после нажатия (в браузере старт раунда отложен на кадр): (а) второе нажатие в той же задаче отпускает груши до первого шага — это отмена,
     //     раунд не считается; (б) одно нажатие — «S (Stir) · starting…», затем раунд с грушами, разложенными по правилу
     const ffA=await page.evaluate(()=>{ const r0=_spRound, on=()=>document.getElementById('stir').classList.contains('on')? 1 : 0; document.getElementById('stir').click();
       const a={mode:_stir? _stir.mode : null, sw:!!_sw, lit:window.__stirDbg().lit, status:document.getElementById('status').textContent, btn:on()}; document.getElementById('stir').click();
       return {r0, a, b:{stir:!!_stir, running, lit:window.__stirDbg().lit, status:document.getElementById('status').textContent, round:_spRound, btn:on()}}; });
     const ffB=await page.evaluate(()=>{ document.getElementById('stir').click(); return {mode:_stir? _stir.mode : null, sw:!!_sw, lit:window.__stirDbg().lit, status:document.getElementById('status').textContent}; });
-    const sFF=await waitStatus(/^S \(Stir: 4 pears on self-repulsion\) · round 3/, 20000); const ffSet=await page.evaluate(()=>{ const d=window.__stirDbg(); return d.sw? {n:N, sw:d.sw, set0:d.sw.set0, lead:d.sw.lead, vg:d.sw.vg, on:d.sw.on} : null; });
+    const sFF=await waitStatus(/^S \(Stir: 4 pears on self-repulsion\) · round 4/, 20000); const ffSet=await page.evaluate(()=>{ const d=window.__stirDbg(); return d.sw? {n:N, sw:d.sw, set0:d.sw.set0, lead:d.sw.lead, vg:d.sw.vg, on:d.sw.on} : null; });
     await page.click('#play'); const sFFc=await status(); out.steps.firstFrame={doubleClick:ffA, single:ffB, status:sFF.s, set:ffSet && {set0:ffSet.set0, lead:ffSet.lead, vg:ffSet.vg, on:ffSet.on, pears:ffSet.sw.pears}, cancelled:sFFc};
     C.firstFrame=ffA.a.mode==='remap?' && !ffA.a.sw && ffA.a.lit.join()==='1' && ffA.a.status==='S (Stir) · starting…' && ffA.a.btn===1 &&
       !ffA.b.stir && !ffA.b.running && ffA.b.lit.length===0 && ffA.b.status==='S cancelled · Physics runs P from this shape' && ffA.b.round===ffA.r0 && ffA.b.btn===0 &&
       ffB.mode==='remap?' && !ffB.sw && ffB.lit.join()==='1' && ffB.status==='S (Stir) · starting…' &&
-      sFF.ok && !!ffSet && ffSet.set0.join()==='1' && ffSet.lead===1 && ffSet.vg===0.01 && pearsLaid(ffSet.sw, ffSet.n, 4, false) && /^S cancelled/.test(sFFc);
+      sFF.ok && !!ffSet && ffSet.set0.join()==='1' && ffSet.lead===1 && ffSet.vg===0.01 && ffSet.sw.sh===shOf(4) && pearsLaid(ffSet.sw, ffSet.n, 4, false) && /^S cancelled/.test(sFFc);   // четвёртый раунд на узле — раскладка сдвинута (5.09-exp)
     // --- 5.03-exp: во время P кнопка доступна, нажатие накладывает эффект на идущую физику (Stop не нужен); отпустили — физика идёт дальше до покоя
     const dP=await page.evaluate(()=>{ document.getElementById('play').click(); const b=()=>['stir'].map(id=>{ const q=document.getElementById(id); return (q.hidden || q.disabled)? 1 : 0; }).join(''); const r={running, off:b(), round0:_spRound};
       document.getElementById('stir').click(); r.afterClick={stir:!!_stir, lit:window.__stirDbg().lit, round:_spRound}; return r; });   // Physics и сразу нажатие Stir в той же задаче: P уже идёт — раунд стартует с её формы
@@ -244,7 +261,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     C.pearsWithoutBackground=sB.ok && stB.ext && !stB.mul && stB.kind===2 && stB.pears===4 && stB.s2j===1 && !!stB.jam && stB.jam.g===null && stB.jam.rho===null && !/pears idle/.test(stB.status) && /^S cancelled/.test(sBc);
     C.backgroundActsAtOnce=stG.stir && stG.s2b===1 && stG.ext && !stG.mul && stG.kind===3 && stG.pears===4 && /^S \(Stir: 4 pears on self-repulsion\) · round \d+/.test(stG.status);
     // --- 5.02-exp (наблюдение владельца в 5.01-exp: «после Stir 3 по кругу тривиального узла бежит волна»): раунд на уже распутанном узле кончается сам — «тень» нити без самопересечений
-    //     (у тривиального узла грушам положено 40 обходов и пробы Physics, но раунд кончается сразу)
+    //     (у тривиального узла грушам положено 6 обходов — до 5.09-exp 40 — и, при фоне, пробы Physics, но раунд кончается сразу)
     const unk=await page.evaluate(()=>{ let s=4711; const rnd=()=>{ s=(Math.imul(s,1103515245)+12345)&0x7fffffff; return s/0x7fffffff; };
       const wig=(K)=>{ const A=[], B=[]; for(let k=1;k<=K;k++){ const w=0.8/Math.pow(k,0.55); A.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); B.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); }
         const M=900, pts=[]; for(let i=0;i<M;i++){ const t=2*Math.PI*i/M; let x=Math.cos(t), y=Math.sin(t); for(let k=1;k<=K;k++){ x+=A[k-1][0]*Math.cos(k*t+A[k-1][1]); y+=B[k-1][0]*Math.cos(k*t+B[k-1][1]); } pts.push({x,y}); } return pts; };
@@ -257,6 +274,41 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     const stU=await page.evaluate(()=>({stir:!!_stir, running, mul:!!_rodMul, ext:!!_rodExt, E:normE()})); const bU=await btns();
     out.steps.stirOnUnknot={knot:unk, physics:pU.s.slice(0,90), before:eU, status:sU.s, ms:sU.ms, steps:mU? +mU[2] : null, st:stU, buttons:bU};
     C.stirEndsOnUntangledKnot=unk.isUnknot && pU.ok && eU.free===true && sU.ok && !!mU && +mU[2]<=200 && !stU.stir && !stU.running && !stU.mul && !stU.ext && stU.E<1.05 && lit(bU)==='0' && vis(bU)==='1';
+    // --- 5.09-exp: РАУНД С УМОЛЧАНИЯМИ (без фона) идёт и кончается сам. Запутанный тривиальный узел: нисходящая диаграмма в 14 пересечений, P оборвана пределом
+    //     40 шагов (узел не распутан, форма, на которой кончилась попытка, — «покой» для раунда). Правило «тени» выключено люком (SREP.shadow), чтобы раунд кончился
+    //     именно по энергии: Ê под грушами упала до доли energy exit (0.6) от Ê старта — «loosened the knot», затем P до покоя. Опрос внутри страницы каждые 4 мс:
+    //     Ê и доля на каждой проверке выхода (шаг кратен 20)
+    const tangleP=async(seed)=>{ const k=await page.evaluate((sd)=>{ let s=4711+sd; const rnd=()=>{ s=(Math.imul(s,1103515245)+12345)&0x7fffffff; return s/0x7fffffff; };
+        const wig=(K)=>{ const A=[], B=[]; for(let k=1;k<=K;k++){ const w=0.8/Math.pow(k,0.55); A.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); B.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); }
+          const M=900, pts=[]; for(let i=0;i<M;i++){ const t=2*Math.PI*i/M; let x=Math.cos(t), y=Math.sin(t); for(let k=1;k<=K;k++){ x+=A[k-1][0]*Math.cos(k*t+A[k-1][1]); y+=B[k-1][0]*Math.cos(k*t+B[k-1][1]); } pts.push({x,y}); } return pts; };
+        document.getElementById('clear').onclick(); let best=null;
+        for(let K=3;K<=12;K++){ s=4711+sd; raw=fitToCanvas(wig(K), 0.92, true); closedCurve=false; drawing=false; finishCurve(true, true); const nc=crossings.length; if(!best || Math.abs(nc-14)<Math.abs(best.nc-14)) best={K, nc}; }
+        s=4711+sd; raw=fitToCanvas(wig(best.K), 0.92, true); closedCurve=false; drawing=false; finishCurve(true, false);
+        for(const c of crossings){ c.over=(c.sA<c.sB)? 'A':'B'; c.pending=false; } updateCrossInfo(); updateKnotType(); window.__capSave=[ROD_CAP_MIN, ROD_CAP_PER_N]; ROD_CAP_MIN=40; ROD_CAP_PER_N=0; return {nc:crossings.length, det:knotDet, isUnknot}; }, seed);
+      await sleep(300); await page.click('#play'); const p=await waitStatus(/^P done/, 120000); await page.evaluate(()=>{ ROD_CAP_MIN=window.__capSave[0]; ROD_CAP_PER_N=window.__capSave[1]; });
+      return {knot:k, p:p.s.slice(0,120), ok:p.ok, E:await page.evaluate(()=>normE())}; };
+    // проверки выхода пишет обёртка шага раунда (swTick — глобальная функция страницы; насос делает по нескольку шагов за задачу, опрос их не застал бы); смена поля — тем же
+    // обработчиком, что Enter в поле (onchange), сразу после шага change.at
+    const exitPoll=(change)=>page.evaluate((change)=>new Promise(res=>{ const t0=performance.now(), checks=[], orig=swTick; let set=null, start=null;
+      swTick=function(){ const W=_sw; if(W && !start){ const d=window.__stirDbg(); start={E0:d.sw.E0, fr:d.sw.exitFrac, kind:d.kind, status:document.getElementById('status').textContent.slice(0,80)}; }
+        const fr=swExitFrac(), r=orig.apply(this, arguments); if(W && !W.pb && W.i%20===0) checks.push([W.i, _ePrev, fr]);
+        if(change && !set && _sw && _sw.i===change.at){ const el=document.getElementById('s2e'); el.value=String(change.v); el.onchange(); set={i:_sw.i, cfg:window.__stirCfg().s2e, fr:window.__stirDbg().sw.exitFrac, field:el.value}; }
+        return r; };
+      (function poll(){ if(start && !_stir){ swTick=orig; const sw=_dbgStir && _dbgStir.sw; res({ok:true, start, checks, set, why:sw && sw.why, steps:sw && sw.steps, ms:Math.round(performance.now()-t0)}); return; }
+        if(performance.now()-t0>60000){ swTick=orig; res({ok:false, start, checks, set}); return; } setTimeout(poll, 4); })(); }), change||null);
+    { await setField('s2b', 0); await setField('s2v', 0.25); await setField('msN', 1); const cfgD=await page.evaluate(()=>{ window.__shadow0=SREP.shadow; SREP.shadow=false; return window.__stirCfg(); });
+      const tA=await tangleP(0); const exA=exitPoll(null); await page.click('#stir'); const rA=await exA; const pA=await waitStatus(/^P done \(round \d+ after S\)/, 120000); const bA=await btns();
+      out.steps.energyExitOwnEnd={cfg:{s2b:cfgD.s2b, s2e:cfgD.s2e, s2l:cfgD.s2l}, tangle:tA, start:rA.start, why:rA.why, steps:rA.steps, nChecks:rA.checks.length, last:rA.checks.slice(-2), status:pA.s.slice(0,200)};
+      const firstA=rA.ok && rA.start? rA.checks.find(c=>c[1]>0 && c[1]<Math.max(2.5, 0.6*rA.start.E0)) : null;
+      C.energyExitOwnEnd=cfgD.s2b===0 && cfgD.s2e===0.6 && tA.ok && tA.knot.isUnknot && /step limit/.test(tA.p) && tA.E>1.05 && rA.ok && rA.start.fr===0.6 && rA.start.kind===2 && Math.abs(rA.start.E0/tA.E-1)<1e-12 && /^S \(Stir: 4 pears\) · round \d+/.test(rA.start.status) &&
+        rA.why==='energy' && !!firstA && rA.steps===firstA[0] && pA.ok && /S: pears ×4 \(Stir\) loosened the knot \(\d+ steps\)/.test(pA.s) && !/on self-repulsion/.test(pA.s) && lit(bA)==='0' && vis(bA)==='1';
+      // --- 5.09-exp: поле energy exit, набранное посреди раунда, действует со следующей проверки: раунд стартует с долей 0.05 (не кончается), после 25-го шага поле — 0.95
+      await setField('s2e', 0.05); const tB=await tangleP(0); const exB=exitPoll({at:25, v:0.95}); await page.click('#stir'); const rB=await exB; const pB=await waitStatus(/^P done \(round \d+ after S\)/, 120000);
+      out.steps.energyExitLive={tangle:{E:tB.E, p:tB.p}, start:rB.start, set:rB.set, why:rB.why, steps:rB.steps, checks:rB.checks.slice(0,6), status:pB.s.slice(0,200)};
+      const firstB=rB.ok && rB.set? rB.checks.find(c=>c[0]>rB.set.i && c[1]>0 && c[1]<Math.max(2.5, 0.95*rB.start.E0)) : null;
+      C.energyExitLive=tB.ok && rB.ok && rB.start.fr===0.05 && !!rB.set && rB.set.i===25 && rB.set.cfg===0.95 && rB.set.fr===0.95 && rB.set.field==='0.95' && rB.checks.filter(c=>c[0]<=rB.set.i).every(c=>c[2]===0.05) && rB.checks.filter(c=>c[0]>rB.set.i).every(c=>c[2]===0.95) &&
+        rB.why==='energy' && !!firstB && rB.steps===firstB[0] && firstB[1]>=Math.max(2.5, 0.05*rB.start.E0) && pB.ok && /loosened the knot/.test(pB.s);
+      await page.evaluate(()=>{ SREP.shadow=window.__shadow0; }); await setField('s2e', 0.45); await setField('msN', 2); }   // 0.45 — изменённое значение: его проверяет перезагрузка ниже
     // --- 5.03-exp: запятая в дробном поле вводит точку (раньше браузер её отбрасывал: «0,07» становилось 7 и упиралось в предел); стрелка ↑ шагает на 0.01, а не на единицу,
     //     в поле зоны (zone) — на 0.5
     await page.fill('#s2w', ''); await page.type('#s2w', '0,07'); await page.press('#s2w', 'Enter'); const comma=await page.evaluate(()=>({cfg:window.__stirCfg().s2w, val:document.getElementById('s2w').value}));
@@ -274,8 +326,9 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     const afterReload=await page.evaluate(F=>({cfg:window.__stirCfg(), vals:F.map(id=>document.getElementById(id).value), msN:document.getElementById('msN').value}), FIELDS);
     out.steps.reload={before:beforeReload, after:afterReload};
     C.settingsSurviveReload=beforeReload.cfg.s2n===6 && beforeReload.cfg.s2a===250 && beforeReload.cfg.s2w===0.5 && beforeReload.s2w==='0.5' && beforeReload.ls.s2n===6 && beforeReload.ls.s2a===250 && beforeReload.ls.s2z===undefined && beforeReload.ls.s2l===undefined && beforeReload.ls.s2p===undefined && beforeReload.ls.s2j===undefined &&
-      GONE.every(id=>!(id in beforeReload.ls)) && afterReload.cfg.s2n===6 && afterReload.cfg.s2a===250 && afterReload.cfg.s2w===0.5 && afterReload.cfg.s2v===0.1 && afterReload.cfg.s2z===0 &&
-      afterReload.vals.join(',')==='6,250,0,0.5,0.1,1,40,1,1' && afterReload.cfg.s2j===1 && afterReload.msN==='2';   // в настройках только изменённые поля (s2z вернули к умолчанию — его там нет); s2v 0.1 — с раунда на распутанном узле
+      beforeReload.ls.s2e===0.45 && beforeReload.ls.s2b===undefined && beforeReload.ls.s2v===undefined &&   /* 5.09-exp: energy exit сохраняется так же; фон 0 и скорость 0.25 — умолчания, их в настройках нет */
+      GONE.every(id=>!(id in beforeReload.ls)) && afterReload.cfg.s2n===6 && afterReload.cfg.s2a===250 && afterReload.cfg.s2w===0.5 && afterReload.cfg.s2v===0.25 && afterReload.cfg.s2z===0 && afterReload.cfg.s2e===0.45 && afterReload.cfg.s2b===0 &&
+      afterReload.vals.join(',')==='6,250,0,0.5,0.25,6,0.45,0,1,1' && afterReload.cfg.s2j===1 && afterReload.msN==='2';   // в настройках только изменённые поля (s2z, s2b, s2v вернули к умолчанию — их там нет)
     await page.evaluate(()=>{ try{ localStorage.removeItem('knotEditorSettings'); }catch(e){} });
     // --- 5.04-exp: ВИД 3D ЗА РАЗМЕРОМ УЗЛА (жалоба владельца: «После Stir узел плохо визуализируется, масштабирование скачет в процессе»).
     // (а) кольцо размером с распутанный узел Хакена (длина 416, радиус 66) при Thick. 1 видно ЦЕЛИКОМ: у каждой из 72 точек кольца на снимке есть пиксели нити
