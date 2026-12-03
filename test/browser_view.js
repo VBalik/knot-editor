@@ -1,6 +1,6 @@
 // browser_view.js — ВИД 3D В НАСТОЯЩЕМ БРАУЗЕРЕ НА ДОЛГОМ СЦЕНАРИИ (5.04-exp; жалоба владельца: «После Stir узел плохо визуализируется, масштабирование
 // скачет в процессе. Возможно, изменяется длина узла»). НЕ через harness.js:
-//   node test/browser_view.js                 — узел Хакена (test/out/hard/gordian.json): Physics → Stir 1 (до 5 нажатий, между ними автоповторы программы) → кольцо
+//   node test/browser_view.js                 — узел Хакена (test/out/hard/gordian.json): Physics → Stir (5.08-exp: кнопка одна — груши; до 5.08-exp здесь жалась Stir 1; до 5 нажатий, между ними автоповторы программы) → кольцо
 //   BV_KNOT=unknot BV_C=40 BV_SEED=3 node test/browser_view.js   — тривиальный запутанный узел (нисходящая диаграмма, как в test/unknot.js): быстрый прогон
 // Параметры: BV_PAGE=<страница> (по умолчанию index.html), BV_THICK (1), BV_MIN (минут на прогон, 50), BV_DIR (папка вывода, test/out/browser_view),
 //            BV_EDGE=1 — весь счёт держать камеру в плоскости нити (5.05-exp: в конце страница сама доворачивает вид, кольцо не ребром),
@@ -135,7 +135,7 @@ function analyse(rec){   // rec: [t, camDist, R, L, N, eMin, eMax, near, far, ru
     while(Date.now()-t0<MIN*60000){ await sleep(1000); const st=await page.evaluate(()=>({s:document.getElementById('status').textContent, running, stir:!!_stir, step:stepCounter, R:knotRadius()}));
       if(Date.now()-lastShot>15000 && shots<120){ lastShot=Date.now(); shots++; await shot(path.join(DIR, 's'+String(shots).padStart(2,'0')+'.png')); marks.push({shot:shots, t:Math.round((Date.now()-t0)/1000), status:st.s.slice(0,90), R:+st.R.toFixed(1)}); }
       if(!st.running && /· circle/.test(st.s) && !/not a circle/.test(st.s)){ phase='circle'; break; }
-      if(!st.running && /^P done/.test(st.s)){ if(pressed>=5){ phase='gaveup'; break; } pressed++; marks.push({press:pressed, t:Math.round((Date.now()-t0)/1000), status:st.s.slice(0,120)}); await page.click('#stir1'); await sleep(1500); } }
+      if(!st.running && /^P done/.test(st.s)){ if(pressed>=5){ phase='gaveup'; break; } pressed++; marks.push({press:pressed, t:Math.round((Date.now()-t0)/1000), status:st.s.slice(0,120)}); await page.click('#stir'); await sleep(1500); } }
     await sleep(2500); { let w=0; while(w++<40 && await page.evaluate(()=>window.__edgeInfo().turning)) await sleep(500); }   // доворот «не ребром» — до конца (кадры программной отрисовки длинные)
     out.edge=await page.evaluate(()=>{ const q=window.__edgeInfo(); return {flat:+q.flat.toFixed(3), c:+q.c.toFixed(3), y:+q.y.toFixed(3), held:window.__edgeHeld, turning:q.turning}; });
     await shot(path.join(DIR, 'z_final.png'));

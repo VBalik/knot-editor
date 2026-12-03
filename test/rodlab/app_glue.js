@@ -6,14 +6,14 @@
 //   live       — ползунок Thick на ходу: толще → нить набухает дальше, тоньше → сразу допустимо; счёт не перезапускается
 //   stale      — вершины подменили за спиной ядра: ядро пересоздаётся, метка свежего лифта потребляется; новый узел кнопкой во время счёта — прогон останавливается
 //   pause      — пауза при набухании и Resume
-//   stircancel — отмена Stir посреди волны: множители жёсткости сняты, затем обычный P
-//   stirfull   — Stir целиком: окно жёсткости ×10⁴ обходит узел один раз (множители уходят в ядро каждый шаг), затем один P; старая энергия не вызывается
+//   stircancel — отмена Stir посреди раунда: сила груш снята (множителей жёсткости у Stir с 5.08-exp нет вовсе), затем обычный P
+//   stirfull   — Stir целиком (5.08-exp: раунд груш с фоном — один обход у настоящего узла, N/s2v шагов; множителей жёсткости нет; до 5.08-exp здесь было окно жёсткости ×10⁴ Stir 1): прежде — окно жёсткости ×10⁴ обходило узел один раз (множители уходят в ядро каждый шаг), затем один P; старая энергия не вызывается
 //   animate    — кадр animate(): шагов столько, сколько помещается в бюджет кадра; статус обновляется
 //   error      — сбой ядра (исключение, NaN): попытка кончается честной пометкой, вершины остаются от последнего верного шага
 //   jam        — нить толще возможного (трилистник, L/s = 12.5), конец по пределу шагов: «swelling stopped at NN%», толщина попытки < 1, итог с меткой @NN%
 //   notes      — формулировки конца попытки: 'jammed' → «thread fits at NN%» + совет; 'stalled' при набухании < 100 % → «swelling stopped at NN% (no further progress)»;
 //                серия: «N of M tries did not reach the full thickness»; попытка, оборванная сбоем ядра, не становится Min
-//   stirerr    — сбой ядра во время волны Stir: S снят целиком, кнопка Stir видна, следующий клик Physics сразу считает
+//   stirerr    — сбой ядра во время раунда Stir: S снят целиком, кнопка Stir видна, следующий клик Physics сразу считает
 //   keys       — Thick сменили между попытками / в покое перед Stir: попытка при другой толщине не становится Min и не переносится в зачёт
 //   draw       — отрисовка: после паузы посреди набухания новый узел рисуется полной толщины; порог 12 % — только для отрисовки
 (async ()=>{
@@ -80,25 +80,25 @@
     checks.pauseResume=paused && btn==='Resume' && mv===0 && resumed && inflR>=0.5*inflP && inflR5>=inflR-1e-12 && out.pause.det===knotDet; }
 
   if(only.includes('stircancel')){ fresh(()=>H.clickPreset('trefoil'), 2, 5); H.play(); runEnd(20000); const E1=normE();
-    const rr=window.__knotStir(50); const mid={stir:!!_stir, sw:!!_sw, mul:!!_rodMul, running:H.running(), status:runStatus().slice(0,110)};
+    const rr=window.__knotStir(50); const mid={stir:!!_stir, sw:!!_sw, ext:!!_rodExt, mul:!!_rodMul, running:H.running(), status:runStatus().slice(0,110)};
     H.play();   // кнопка во время S — отмена
-    const after={stir:!!_stir, sw:!!_sw, mul:!!_rodMul, running:H.running(), status:status()};
+    const after={stir:!!_stir, sw:!!_sw, ext:!!_rodExt, mul:!!_rodMul, running:H.running(), status:status()};
     stirEnable(false); H.play(); const started=H.running(); runEnd(20000);
     out.stirCancel={mid, after, started, E1:+E1.toFixed(4), E2:+normE().toFixed(4), det:_detRobust(3), clear:clearNow(), end:status().slice(0,120)};
-    checks.stirCancel=mid.stir && mid.sw && mid.mul && mid.running && !after.stir && !after.sw && !after.mul && !after.running && /S cancelled/.test(after.status) && started && !H.running() && out.stirCancel.det===3 && /^P done/.test(status()); }
+    checks.stirCancel=mid.stir && mid.sw && mid.ext && !mid.mul && mid.running && !after.stir && !after.sw && !after.ext && !after.mul && !after.running && /S cancelled/.test(after.status) && started && !H.running() && out.stirCancel.det===3 && /^P done/.test(status()); }
 
   if(only.includes('stirfull')){ fresh(()=>H.clickPreset(env.AG_STIR_KNOT||'figure8'), 2, 5); H.play(); runEnd(20000); const E1=normE(), n1=_msEnergies.length, c0=window.__knotRod().oldEnergyCalls;
-    if(window.__stirMode) window.__stirMode('hernia');   // в режиме rod любой режим S приводится к бегущему окну жёсткости
+    if(window.__stirMode) window.__stirMode('hernia');   // в режиме rod любой режим S приводится к раунду swave (5.08-exp: груши, окна жёсткости у Stir больше нет)
     let mulMax=0, mulHi=0, waveSteps=0, doneIgnored=0, minClear=Infinity, extSteps=0, extMax=0; const rr=window.__knotStir(1);
     while(_stir){ window.__knotStir(1); waveSteps++; if(_rodMul){ let m=0, h=0; for(let i=0;i<_rodMul.length;i++){ if(_rodMul[i]>m) m=_rodMul[i]; if(_rodMul[i]>100) h++; } if(m>mulMax) mulMax=m; if(h>mulHi) mulHi=h; }
       if(_rodExt && _sw){ extSteps++; let m=0; for(let i=0;i<_rodExt.length;i++){ const a=Math.abs(_rodExt[i]); if(a>m) m=a; } if(m>extMax) extMax=m; }   // 4.40-exp: самоотталкивание Stir — внешняя сила ядра на время волны
       if(_rodInfo && _rodInfo.done && _sw) doneIgnored++; if(lab && waveSteps%200===0){ const c=lab.clearance(flat(verts), _rod.sEff).clear; if(c<minClear) minClear=c; } }
     const dbg=_dbgStir, afterWave={running:H.running(), mul:!!_rodMul, ext:!!_rodExt, mode:dbg&&dbg.mode, sw:dbg&&dbg.sw, det01:[dbg&&dbg.det0, dbg&&dbg.det1], msK:_msK, msOffset:_msOffset};
     runEnd(30000);
-    out.stirFull={E1:+E1.toFixed(4), tries1:n1, waveSteps, expectSteps:Math.round(N/SWAVE.speed)+1, mulMax:+mulMax.toFixed(1), mulHiMax:mulHi, widthVerts:+(SWAVE.width*N).toFixed(1), extSteps, extMaxFinite:isFinite(extMax) && extMax>0, repelPairs:_rpN, doneIgnoredSteps:doneIgnored, minClearInWave:isFinite(minClear)? +minClear.toFixed(5) : null,
+    out.stirFull={E1:+E1.toFixed(4), tries1:n1, waveSteps, expectSteps:Math.round(swLaps(false)*N/STIRCFG.s2v)+1, ends:dbg&&dbg.sw? {why:dbg.sw.why||null, stalled:!!dbg.sw.stalled, loose:!!dbg.sw.loose, released:!!dbg.sw.released, methods:dbg.sw.methods, kind:_rpKind} : null, mulMax:+mulMax.toFixed(1), mulHiMax:mulHi, widthVerts:+(SWAVE.width*N).toFixed(1), extSteps, extMaxFinite:isFinite(extMax) && extMax>0, repelPairs:_rpN, doneIgnoredSteps:doneIgnored, minClearInWave:isFinite(minClear)? +minClear.toFixed(5) : null,
       afterWave, E2:_msEnergies.map(e=>+e.toFixed(4)), det:_detRobust(3), clear:clearNow(), oldEnergyCalls:window.__knotRod().oldEnergyCalls-c0, stirMode:STIR_MODE, status:status().slice(0,160)};
-    checks.stirFull=afterWave.mode==='swave' && afterWave.det01[0]===afterWave.det01[1] && afterWave.running && !afterWave.mul && !afterWave.ext && extSteps>=waveSteps-2 && out.stirFull.extMaxFinite && !!(afterWave.sw && afterWave.sw.repel) && waveSteps<=out.stirFull.expectSteps+1 && afterWave.msK===1 && afterWave.msOffset===1 && mulMax>0.9*SWAVE.M && mulMax<=SWAVE.M*(1+1e-9) &&
-      !H.running() && out.stirFull.E2.length===2 && out.stirFull.det===knotDet && out.stirFull.oldEnergyCalls===0 && /^P done \(round 1 after S\)/.test(status()) && /S: stiff waves/.test(status()) && (out.stirFull.clear===null || out.stirFull.clear>=0.999); }
+    checks.stirFull=afterWave.mode==='swave' && afterWave.det01[0]===afterWave.det01[1] && afterWave.running && !afterWave.mul && !afterWave.ext && extSteps>=waveSteps-2 && out.stirFull.extMaxFinite && !!(afterWave.sw && afterWave.sw.methods && afterWave.sw.methods.join()==='1') && waveSteps<=out.stirFull.expectSteps+1 && afterWave.msK===1 && afterWave.msOffset===1 && mulMax===0 &&
+      !H.running() && out.stirFull.E2.length===2 && out.stirFull.det===knotDet && out.stirFull.oldEnergyCalls===0 && /^P done \(round 1 after S\)/.test(status()) && /S: pears ×4 on self-repulsion \(Stir\)/.test(status()) && !/Stir [12]|stiff wave/.test(status()) && (out.stirFull.clear===null || out.stirFull.clear>=0.999); }
 
   if(only.includes('animate')){ fresh(()=>H.clickPreset('trefoil'), 1, 5); H.play(); const s0=stepCounter; let err=null, frames=0, per=[];
     try{ for(let f=0; f<4 && H.running(); f++){ const a=stepCounter; animate(); frames++; per.push(stepCounter-a); } }catch(e){ err=String(e && e.message || e).slice(0,200); }
@@ -171,12 +171,12 @@
     out.notes=N_; }
 
   if(only.includes('stirerr')){ fresh(()=>H.clickPreset('trefoil'), 2, 5); H.play(); runEnd(20000); const E1=normE();
-    window.__knotStir(30); const mid={stir:!!_stir, sw:!!_sw, mul:!!_rodMul, running:H.running()}; _rod.step=function(){ throw new Error('boom'); };
+    window.__knotStir(30); const mid={stir:!!_stir, sw:!!_sw, ext:!!_rodExt, mul:!!_rodMul, running:H.running()}; _rod.step=function(){ throw new Error('boom'); };
     const before=verts.map(v=>v.clone()); let threw=null; try{ window.__knotStir(1); }catch(e){ threw=String(e && e.message || e).slice(0,120); } let mv=0; for(let i=0;i<N;i++) mv=Math.max(mv, verts[i].distanceTo(before[i]));
-    const after={threw, stir:!!_stir, sw:!!_sw, mul:!!_rodMul, running:H.running(), status:status(), play:H.el('play').textContent, playDisabled:!!H.el('play').disabled, stirHidden:!!H.el('stir1').hidden, vertsKept:mv===0};
+    const after={threw, stir:!!_stir, sw:!!_sw, ext:!!_rodExt, mul:!!_rodMul, running:H.running(), status:status(), play:H.el('play').textContent, playDisabled:!!H.el('play').disabled, stirHidden:!!H.el('stir').hidden, vertsKept:mv===0};
     H.play(); const started=H.running(), st1=runStatus().slice(0,60); runEnd(20000);
     out.stirErr={mid, after, started, statusAtStart:st1, end:status().slice(0,100), det:_detRobust(3), E:[+E1.toFixed(4), +normE().toFixed(4)], clear:clearNow()};
-    checks.stirErrorCancelsS=mid.stir && mid.sw && mid.mul && mid.running && after.threw===null && !after.stir && !after.sw && !after.mul && !after.running && after.vertsKept && /^⚠ S stopped: physics engine error \(boom\)/.test(after.status) &&
+    checks.stirErrorCancelsS=mid.stir && mid.sw && mid.ext && !mid.mul && mid.running && after.threw===null && !after.stir && !after.sw && !after.ext && !after.mul && !after.running && after.vertsKept && /^⚠ S stopped: physics engine error \(boom\)/.test(after.status) &&
       after.play==='Physics' && !after.playDisabled && !after.stirHidden && started && /^P \(Physics\)/.test(st1) && !H.running() && /^P done/.test(status()) && out.stirErr.det===3 && (out.stirErr.clear===null || out.stirErr.clear>=0.999); }
 
   if(only.includes('keys')){ const K_={};

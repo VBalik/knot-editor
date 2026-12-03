@@ -187,7 +187,7 @@
     fresh(2); seeded(4343, ()=>{ let t=0; do{ randomKnot(30); }while(isUnknot && t++<30); }); H.set({ms:1}); const Ldiag=len().L; res.diagram=+Ldiag.toFixed(4);
     let lo=Infinity, hi=0, emn=Infinity, emx=0, nS=0, nP=0, e0=null; const note=()=>{ const q=len(); lo=Math.min(lo,q.L); hi=Math.max(hi,q.L); if(!e0) e0=[+q.mn.toFixed(6), +q.mx.toFixed(6)]; if(_inflate>=1){ emn=Math.min(emn,q.mn); emx=Math.max(emx,q.mx); } };   // рёбра лифта чуть разной длины: ядро выравнивает их за первые шаги набухания (сумма та же) — постоянство рёбер меряем после набухания
     seeded(11, ()=>{ H.play(); H.step(1); note(); let st=0; while(H.running() && st<400000){ H.step(20); st+=20; nP++; note(); } }); const LafterP=len().L; res.afterP=+LafterP.toFixed(4);
-    seeded(12, ()=>{ H.el('stir1').onclick(); let st=0; while(H.running() && st<400000){ H.step(10); st+=10; if(_stir || _sw) nS++; note(); } });
+    seeded(12, ()=>{ H.el('stir').onclick(); let st=0; while(H.running() && st<400000){ H.step(10); st+=10; if(_stir || _sw) nS++; note(); } });
     const LafterS=len().L; res.afterS=+LafterS.toFixed(4); res.edgesAtStart=e0; res.span={L:[+lo.toFixed(6), +hi.toFixed(6)], edge:[+emn.toFixed(7), +emx.toFixed(7)], samplesP:nP, samplesS:nS}; res.status=H.dbg().status.slice(0,120);
     // у каждой попытки серии — свой лифт диаграммы и своя длина (печатается; в ok не входит)
     // 5.05-exp: длина нити — одна на весь путь узла: у каждой попытки серии свой лифт диаграммы (и своё число вершин), но длина — базового лифта, показанного до старта
