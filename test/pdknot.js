@@ -4,7 +4,7 @@
 // [HK_CALM=1 | '{json}' — включить сторож замирания 5.03-exp (на стенде он выключен; json — свои пороги: win, every, x, kkt); в tries[] — reason, sec, stepsP]
 // [HK_SEED=<целое> — зерно случайных чисел страницы на время прогона: два прогона с одним зерном идут по одной траектории]
 // [HK_AUTO=1 — нажать Stir один раз, дальше только автоповтор программы] [HK_STIRSET=2 | 1,2 — какие кнопки Stir зажечь (по умолчанию Stir 1), HK_STIRCFG='{json}' — их отладочные параметры (s2n, s2a, …)]
-// [HK_PROBE='{json}' — правила проб Physics внутри раунда Stir 2 (5.07-exp: объект PROBE страницы)] [HK_START=<json {verts:[[x,y,z]…]}> — начать с сохранённой 3D-формы: «упрощённый узел Хакена»]
+// [HK_PROBE='{json}' — правила проб Physics внутри раунда Stir 2 (5.07-exp: объект PROBE страницы)] [HK_TRACE=<шагов> — трасса раунда Stir в stderr] [HK_START=<json {verts:[[x,y,z]…]}> — начать с сохранённой 3D-формы: «упрощённый узел Хакена»]
 // (нужен KNOT_CANVAS=canvas2d.js)] [HK_SAVE=<json> — конечные 3D-точки] [HK_PROJ=<png> — проекция конечной 3D-формы] [UK_BUD, UK_STIR, UK_THICK/UK_REP/UK_BEND, UK_VERBOSE=1]
 (async ()=>{ const fs=__require('fs'), path=__require('path'), H=global.__H; window.__noAutoSave=true; window.__noWorkers=true; window.__noAutoThick=true;
   const file=process.env.HK_FILE; if(!file) throw new Error('set HK_FILE=out/hard/<name>.json');
@@ -87,7 +87,8 @@
         const go=window.__stirAutoPending; window.__stirAutoPending=null; if(!go){ out.autoStoppedAfter=attempt; break; } go(); if(!_stir){ out.autoRefusedAfter=attempt; break; } out.autoRounds=(out.autoRounds||0)+1; }
       else { window.__stirAutoPending=null; if(process.env.HK_STIRSET && window.__stirSet) out.stirSet=window.__stirSet(process.env.HK_STIRSET.split(',').map(Number));   // 5.01-exp: набор методов раунда (Stir 1/2/3); автоповтор берёт тот же набор сам
         if(!window.__knotStir()) break; }
-      while(_stir) window.__knotStir(); }
+      if(+process.env.HK_TRACE>0){ const TR=+process.env.HK_TRACE; while(_stir){ window.__knotStir(TR); if(_stir && _sw && typeof window.__stirDbg==='function') console.error('trace', JSON.stringify({i:_sw.i, E:+(+_ePrev).toFixed(1), X:shadowCount(), jam:window.__stirDbg().sw.jam, probe:!!_sw.pb, probes:_sw.pbN||0, sEff:(_rod && _rod.sEff && _rod.sTarget)? +(_rod.sEff/_rod.sTarget).toFixed(3) : null})); } }   // 5.07-exp: HK_TRACE=<шагов> — ход раунда в stderr: Ê под силой, «тень», зажатость и множитель груш, пробы
+      else while(_stir) window.__knotStir(); }
     out.ok=done; out.N=N; out.det3dEnd=_detRobust(3); out.sec=+((Date.now()-t0)/1000).toFixed(1);
     if(process.env.HK_SAVE){ fs.mkdirSync(path.dirname(process.env.HK_SAVE),{recursive:true}); fs.writeFileSync(process.env.HK_SAVE, JSON.stringify({name:J.name, N, verts:verts.map(v=>[+v.x.toFixed(4),+v.y.toFixed(4),+v.z.toFixed(4)])})); out.saved=process.env.HK_SAVE; }
     if(process.env.HK_PROJ){ try{ out.proj=__require(path.join(process.cwd(),'proj3d.js'))(verts, jacobiEig, process.env.HK_PROJ, +(process.env.HK_PROJ_W||480)); }catch(e){ out.projErr=String(e).slice(0,120); } } }
