@@ -4309,6 +4309,11 @@ physics engine error (makeRod: the polyline touches or crosses itself (distance 
   `APP_VER_TAG = ''` и «5.10» в `#appVer`; `site` перемотана на `v3` — основной сайт spring-knot.netlify.app. **`main`
   (GitHub Pages) не обновлялась** — там 4.20. `exp` (тестовый сайт) не трогалась — там 5.08-exp. Экспериментальная линия
   продолжается в `exp-dev` от этой сборки (суффикс возвращён), дальше 5.11-exp.
+- **Опубликовано 2026-12-03 18:35 UTC:** `git push origin v3:site`, коммит `c826276` (перемотка вперёд с `0c527af`); в нём
+  `index.html` — 5.10 без суффикса. Сборка 5.10-exp — коммит `1928591` в `exp-dev`, документы — `59ce001`. Перед отправкой на
+  самой странице `v3`: `wsyntax`, `bench` (`hashMatch: true`), `battery`, `worker_exec` (тег `v5.10`), `browser_prod` 11 из 11
+  (страница уже рабочая — без контроля экспериментальной копии); `stir3_modes` на рабочей копии итоговой страницы — 47 из 47.
+  Документы, дописанные после публикации, идут только в `v3` и `exp-dev` (в `site` — нет: каждый push туда — деплой).
 - **Чего нет / что не проверено.** (1) Сам сайт из облака не проверить: сеть сессии не пускает на netlify.app, статусов
   деплоя в GitHub Netlify не пишет; открыт ли сайт без пароля, видно только владельцу (в Netlify: Site configuration →
   Access & security → Visitor access). (2) Настоящая видеокарта, Safari и Firefox — как и раньше, только Chromium с
