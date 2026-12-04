@@ -13,6 +13,8 @@
 //   • трилистник → Physics → Stir: раунд идёт и кончается сам, итог «S: pears ×4 (Stir) …», узел тот же; ошибок консоли нет.
 //   • 5.11: ползунок Zone (ширина запретной зоны, ×1…×20 шагом 0.5) есть и в рабочей сборке: по умолчанию ×1; трилистник при ×20 — «zone fits at 61% of the
 //     set width (×12.2 of ×20)», нить нарисована прежней толщины; значение ×3 переживает перезагрузку страницы;
+//   • 5.12: страница по https считает серию попыток в НАСТОЯЩИХ воркерах; Stop до конца первой попытки — в главном виде остаётся форма остановленной
+//     попытки (а не исходный лифт), кнопка Stir доступна, кнопка Physics — «Resume»; Stir с этой формы идёт; Stop и Physics досчитывают до покоя, тип узла цел;
 // Та же копия без подмены тега (экспериментальная) должна полосу показывать — контроль, что тест различает сборки.
 'use strict';
 const fs=require('fs'), path=require('path'), {chromium}=require('playwright');
@@ -113,10 +115,39 @@ function localThree(html){ const n0=html.length;
       out.steps.early={early, late}; out.steps.publicHost={status:pubEnd, requests:reqs.length, tele, foreign, localTele:teleLocal.length};
       C.noStripBeforeScripts=!early.ran && early.h===0 && !early.words && !early.tight && /^\d+\.\d\d$/.test(early.ver||'') && late.ran && !late.strip && !late.words && !late.tight && late.lang==='en';
       C.noTelemetryFromPublicHost=/^P done/.test(pubEnd) && tele.length===0 && foreign.length===0 && teleLocal.length>0 && teleLocal.every(u=>/^http:\/\/127\.0\.0\.1:8742\/save-telemetry$/.test(u)); }
+    // --- (3в) 5.12: параллельная серия в настоящих воркерах (страница по https) — Stop до конца первой попытки: форма остаётся, Stir доступна
+    { const p3=await ctx.newPage(), ORG='https://site.test', three=fs.readFileSync(path.join(ROOT, 'test/node_modules/three/build/three.min.js')), orbit=fs.readFileSync(path.join(ROOT, 'test/node_modules/three/examples/js/controls/OrbitControls.js'));
+      await ctx.route('**/*', async route=>{ const u=route.request().url();   // и для запросов воркеров (importScripts three.js с CDN)
+        if(u.indexOf(ORG+'/par/')===0) return route.fulfill({status:200, contentType:'text/html; charset=utf-8', body:prod});
+        if(/cdnjs\.cloudflare\.com\/.*three\.min\.js$/.test(u)) return route.fulfill({status:200, contentType:'application/javascript', body:three, headers:{'access-control-allow-origin':'*'}});
+        if(/cdn\.jsdelivr\.net\/.*OrbitControls\.js$/.test(u)) return route.fulfill({status:200, contentType:'application/javascript', body:orbit, headers:{'access-control-allow-origin':'*'}});
+        return route.fallback(); });
+      const errs3=[]; p3.on('pageerror', e=>errs3.push(String(e).slice(0,200))); p3.on('dialog', async d=>{ try{ await d.dismiss(); }catch(e){} });
+      await p3.goto(ORG+'/par/index.html'); await p3.waitForFunction(()=>typeof window.__stirDbg==='function' && !!document.getElementById('gl'), null, {timeout:90000}); await sleep(500);
+      const st3=()=>p3.evaluate(()=>{ const b=document.getElementById('stir'), p=document.getElementById('play'); const caps=_msWins.map(w=>{ try{ return w.el.querySelector('.msE').textContent; }catch(e){ return ''; } }); return {status:document.getElementById('status').textContent.slice(0,150), play:p.textContent, stirDisabled:b.disabled, lit:b.classList.contains('on'), par:!!_par, running, stir:!!_stir, wins:_msWins.length, done:_msWins.filter(w=>isFinite(w.E)).length, N, E:+normE().toFixed(2), fresh:(_liftFreshOf===verts), rod:!!_rod && _rodFor===verts, capStopped:caps.filter(c=>/^\s*·?\s*stopped$/.test(c)).length, capNotStarted:caps.filter(c=>/not started$/.test(c)).length}; });
+      // Stop нажимается ИЗНУТРИ страницы в той же задаче, где условие выполнилось: щелчок мышью на загруженной машине доходит с задержкой в секунды, и первая попытка успевает кончиться
+      const stopWhen=(cond, arg, ms)=>p3.evaluate(({src, arg, ms})=>new Promise(res=>{ const f=eval('('+src+')'), t0=performance.now(); const look=()=>{ let ok=false; try{ ok=!!f(arg); }catch(e){} if(ok || performance.now()-t0>ms){ const b=document.getElementById('stir'), p=document.getElementById('play'); let pears=-1; try{ pears=((window.__stirDbg().sw||{}).pears||[]).length; }catch(e){}
+        const r={ready:ok, ms:Math.round(performance.now()-t0), status:document.getElementById('status').textContent.slice(0,150), play:p.textContent, stirDisabled:b.disabled, lit:b.classList.contains('on'), par:!!_par, running, stir:!!_stir, wins:_msWins.length, done:_par? _par.done : _msWins.filter(w=>isFinite(w.E)).length, active:_par? _par.active.size : 0, E:+normE().toFixed(2), ext:(typeof _rodExt!=='undefined' && !!_rodExt), pears, cam0:window.__viewCfg().camD}; if(ok) p.click(); r.cam1=window.__viewCfg().camD; res(r); } else setTimeout(look, 15); }; look(); }), {src:cond.toString(), arg, ms});
+      const wait3=async(fn, ms)=>{ const t=Date.now(); while(Date.now()-t<ms){ if(await p3.evaluate(fn)) return Date.now()-t; await sleep(120); } return -1; };
+      const parOK=await p3.evaluate(()=>parAvailable());
+      const E0=await p3.evaluate(()=>{ const orig=Math.random; let sd=5; Math.random=()=>{ sd=(Math.imul(sd,1103515245)+12345)&0x7fffffff; return sd/0x7fffffff; }; try{ let t=0; do{ randomKnot(40); }while(isUnknot && t++<30); } finally{ Math.random=orig; } return normE(); }); await sleep(400);
+      await p3.click('#play');   // серия пошла; Stop — когда попытка, за которой следит главный вид, уже распрямляется (Ê заметно ниже лифта), а законченных ещё нет
+      const run=await stopWhen((E0)=>{ const P=_par, a=P && P.preview && P.active.get(P.preview.k); return !!a && !!a.verts && a.inflate>=1 && P.done===0 && normE()<0.15*E0 && [...P.active.values()].every(q=>!!q.verts); }, E0, 90000);   // у каждой идущей попытки уже есть снимок (окно без снимка подписано «not started»)
+      await sleep(800); const stop=await st3(); await p3.screenshot({path:path.join(DIR, 'prod_par_stopped.png')});
+      let w3=-1, sr={}, stop2={status:''}, res={status:''}, end={status:''}, dets=[0, 1];
+      if(!stop.stirDisabled){   // на странице до 5.12 кнопка здесь погашена — дальше идти не с чем, проверка просто не проходит
+        await p3.click('#stir'); sr=await stopWhen(()=>!!_stir && !!_sw && _sw.i>40, null, 60000);   // раунд идёт — Stop (тоже изнутри: при задержке щелчка раунд кончился бы сам)
+        await sleep(800); stop2=await st3(); await p3.click('#play'); await wait3(()=>running || /^P /.test(document.getElementById('status').textContent), 30000); res=await st3(); w3=await wait3(()=>/^P done/.test(document.getElementById('status').textContent), 240000); end=await st3(); dets=await p3.evaluate(()=>[knotDet, _detRobust(3)]); }
+      await p3.close(); await ctx.unroute('**/*');
+      out.steps.parStop={parOK, E0:+E0.toFixed(0), waited:[run.ms, sr.ms, w3], running:run, afterStop:stop, stirRunning:sr, afterStop2:stop2, resumed:res, end, dets, errors:errs3};
+      C.stirAfterStopParallel=parOK && run.ready && run.par && run.done===0 && run.stirDisabled && !stop.par && !stop.running && stop.stirDisabled===false && stop.play==='Resume' && /^paused · try \d of 5 stopped at E [\d.e+]+( · swelling \d+%)? \(not at rest\)$/.test(stop.status) && !stop.fresh && stop.rod && stop.E<0.2*E0 &&
+        stop.capStopped===run.active && stop.capNotStarted===5-run.active &&   // окна: идущие попытки — «stopped», не начатые воркером — «not started»
+        run.cam0>0 && Math.abs(run.cam1/run.cam0-1)<1e-9 &&   // кадр при Stop не подогнан рывком: в главном виде та же попытка
+        sr.ready && sr.stir && sr.lit && /^S \(Stir: 4 pears\) · round 1/.test(sr.status) && sr.ext && sr.pears===4 && sr.wins===0 && /^S cancelled/.test(stop2.status) && /^P (\(Physics\)|done)/.test(res.status) && w3>=0 && /^P done · Min: [\d.]+ \(1: [\d.]+\)$/.test(end.status) && dets[0]===dets[1] && errs3.length===0; }
     // --- (4) контроль: экспериментальная копия той же страницы полосу показывает (тест различает сборки)
     if(isExp){ await page.goto('file://'+EXP); await page.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(800); const E0=await look(); out.steps.expControl={ver:E0.ver, strip:E0.strip, shown:E0.stripShown, fields:E0.fields.length, cfg:E0.cfg, words:E0.words};
       C.expBuildHasStrip=/-exp$/.test(E0.ver) && E0.strip && E0.stripShown && E0.fields.length===FIELDS.length && E0.words.test && E0.cfg.s2a===500 && E0.cfg.s2n===8 && E0.cfg.s2b===1; }   // и сохранённые тестовые значения экспериментальная сборка по-прежнему читает
   }catch(e){ out.error=String(e && e.stack || e).slice(0,800); }
-  out.errors=log; out.nChecks=Object.keys(C).length; out.ok=!out.error && out.nChecks>=(isExp? 14 : 13) && Object.keys(C).every(k=>C[k]===true);
+  out.errors=log; out.nChecks=Object.keys(C).length; out.ok=!out.error && out.nChecks>=(isExp? 15 : 14) && Object.keys(C).every(k=>C[k]===true);
   await browser.close(); console.log(JSON.stringify(out));
 })();
