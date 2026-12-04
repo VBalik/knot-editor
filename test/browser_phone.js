@@ -30,6 +30,12 @@
 //   splitExtremes      — экран 320×568: разделитель, утянутый до упора вниз и вверх, оставляет обеим панелям их кнопки и поле (вид 3D не ниже 100 px,
 //                        поле 2D не ниже 80 px), строка статуса на экране;
 //   mouseDragEases     — компьютер, мышь: после протяжки верёвочки вид 2D не прыгает — на отпускании он прежний и переходит к подогнанному плавно;
+//   tapNearMiss        — касание в 19 px от пересечения (мимо кольца мыши, но ближе TOUCH.cross) переключает его и только его;
+//   tapPicksNearest    — уменьшенная диаграмма на 60 пересечений: касание точно в пересечение, рядом с которым (ближе 20 px) есть пересечения с меньшим
+//                        номером, переключает именно его — ближайшее, а не первое по списку;
+//   canvasFollowsField — поле 2D изменило размер без события окна (панель кнопок стала выше) — растр холста идёт за ним (ResizeObserver);
+//   pageNotZoomed      — два пальца, разведённые на панели кнопок, на строке статуса и на заголовке окна, страницу не увеличивают (visualViewport.scale
+//                        остаётся 1; до правки — до 5 раз), страница не прокручивается;
 //   fingerDraws        — палец рисует замкнутую кривую с самопересечением: диаграмма построена; второй палец посреди штриха штрих не сбрасывает;
 //   rotation           — поворот экрана 375×812 → 812×375 → обратно: вид в два столбца и снова столбцом, холсты по размеру, диаграмма цела;
 //   desktopUntouched   — окна 1280×800 и 1920×1080 без касаний: панели рядом, панель кнопок 52 px со скруглением 999 px, кнопки и чипы 32 px, шрифт
@@ -167,6 +173,20 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       const c5=a.list[5], d0=await X(); await T.start(c5.x, c5.y); await sleep(120); const d1=await X(); await T.end(); await sleep(250); const d2=await X();
       S.tap={n:a.list.length, s:a.s, res, st, empty, onRelease:[d0.list[5].over, d1.list[5].over, d2.list[5].over]};
       C.tapFlipsCrossing=a.list.length===8 && res.every(r=>r.flipped && r.others===0) && /crossing flipped|unknot|det/.test(st) && empty && d1.list[5].over===d0.list[5].over && d2.list[5].over!==d0.list[5].over;
+      // рядом, но мимо кольца мыши: 19 px от пересечения в сторону от соседей — палец попадает (TOUCH.cross = 22 px на экране)
+      const nm=await page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(), s=_v2.s, L=crossings.map(c=>({x:r.left+c.x*s+_v2.tx, y:r.top+c.y*s+_v2.ty})); let best=null;
+        for(let i=0;i<L.length;i++) for(let k=0;k<24;k++){ const a=k*Math.PI/12, x=L[i].x+19*Math.cos(a), y=L[i].y+19*Math.sin(a); if(x<r.left+5 || x>r.right-5 || y<r.top+5 || y>r.bottom-5) continue;
+          let m=Infinity; for(let j=0;j<L.length;j++) if(j!==i) m=Math.min(m, Math.hypot(L[j].x-x, L[j].y-y)); if(!best || m>best.m) best={i, x, y, m:+m.toFixed(1), hit:+(crossHitR(i)*s).toFixed(1)}; } return best; });
+      const n0=await X(); await T.tap(nm.x, nm.y); await sleep(250); const n1=await X();
+      S.nearMiss={at:nm, flipped:n0.list[nm.i].over!==n1.list[nm.i].over, others:n1.list.filter((q, j)=>j!==nm.i && q.over!==n0.list[j].over).length};
+      C.tapNearMiss=nm.hit<18.5 && nm.m>24 && S.nearMiss.flipped && S.nearMiss.others===0;
+      // ближайшее, а не первое по списку: уменьшенная диаграмма, пересечения на экране в ~10 px друг от друга
+      await T.seed(5); await T.setN('randN', 60); await page.tap('#randKnot'); await sleep(900);
+      const nn=await page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(), s=_v2.s, L=crossings.map(c=>({x:r.left+c.x*s+_v2.tx, y:r.top+c.y*s+_v2.ty})), out=[];
+        for(let i=L.length-1;i>=0 && out.length<5;i--){ if(L[i].x<r.left+6 || L[i].x>r.right-6 || L[i].y<r.top+6 || L[i].y>r.bottom-6) continue; let lower=0; for(let j=0;j<i;j++) if(Math.hypot(L[j].x-L[i].x, L[j].y-L[i].y)<20) lower++; if(lower>0) out.push({i, x:L[i].x, y:L[i].y, lower}); }
+        return {n:crossings.length, s:+s.toFixed(3), list:out}; });
+      const nr=[]; for(const t of nn.list){ const b0=await X(); await T.tap(t.x, t.y); await sleep(250); const b1=await X(); nr.push({i:t.i, lower:t.lower, flipped:b0.list[t.i].over!==b1.list[t.i].over, others:b1.list.filter((q, j)=>j!==t.i && q.over!==b0.list[j].over).length}); }
+      S.nearest={n:nn.n, s:nn.s, res:nr}; C.tapPicksNearest=nn.n===60 && nn.s<0.8 && nr.length>=3 && nr.every(r=>r.flipped && r.others===0);
       // касание без протяжки не останавливает Physics: касаемся верёвочки вдали от пересечений (рядом с пересечением касание переключило бы проход — это правка, она счёт останавливает)
       await T.seed(9); await T.setN('randN', 40); await page.tap('#randKnot'); await sleep(900); await T.setN('msN', 1);
       const q=await page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(); let bi=0, bd=-1; for(let i=0;i<smooth.length;i+=2){ let m=Infinity; for(const c of crossings) m=Math.min(m, Math.hypot(c.x-smooth[i].x, c.y-smooth[i].y)); if(m>bd){ bd=m; bi=i; } } return {x:r.left+smooth[bi].x*_v2.s+_v2.tx, y:r.top+smooth[bi].y*_v2.s+_v2.ty, far:bd*_v2.s}; });
@@ -253,6 +273,18 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       R.restingFinger=await page.evaluate((o)=>crossings[4].over!==o, x2.over); R.errors=log.pageErrors.slice(errs0);
       S.robust=R; C.touchStateSurvives=!R.afterClear.kd && !R.afterClear.tp && !R.afterClear.pinch && !R.afterClear.drawing && R.alive.n===30 && R.alive.flipped && R.pinchAgain.k1>1.3 && R.pinchAgain.k2>R.pinchAgain.k1*1.2 && R.fitBack===1 && R.restingFinger && R.errors.length===0; }
 
+    if(ONLY.includes('robust')){   // поле 2D меняет размер без события окна: панель кнопок стала выше
+      const bm=()=>page.evaluate(()=>{ const c=document.getElementById('draw'), r=c.getBoundingClientRect(), d=window.devicePixelRatio||1; return {w:c.width, h:c.height, cw:Math.floor(r.width*d), ch:Math.floor(r.height*d), rh:Math.round(r.height)}; });
+      const f0=await bm(); await page.evaluate(()=>{ document.querySelector('#left .topbar').style.paddingBottom='46px'; }); await sleep(500); const f1=await bm();
+      await page.evaluate(()=>{ document.querySelector('#left .topbar').style.paddingBottom=''; }); await sleep(500); const f2=await bm();
+      S.fieldResize={f0, f1, f2}; const eq=f=>Math.abs(f.w-f.cw)<=1 && Math.abs(f.h-f.ch)<=1;
+      C.canvasFollowsField=eq(f0) && f1.rh<=f0.rh-30 && eq(f1) && f2.rh===f0.rh && eq(f2); }
+
+    if(ONLY.includes('robust')){ const Z={}; const vv=()=>page.evaluate(()=>({s:+(window.visualViewport? visualViewport.scale : 1).toFixed(3), x:Math.round(window.visualViewport? visualViewport.offsetLeft : 0), y:Math.round(window.visualViewport? visualViewport.offsetTop : 0), st:document.scrollingElement.scrollTop, sl:document.scrollingElement.scrollLeft}));
+      const spots={leftBar:await T.rect('editorTitle'), rightBar:await T.rect('thickChip'), pill:await T.rect('statusPill')};
+      for(const k of Object.keys(spots)){ const r=spots[k], cx=r.x+r.w/2, cy=r.y+r.h/2; await T.pinch(cx, cy, 30, 150); await sleep(250); Z[k]=await vv(); await T.pinch(cx, cy, 150, 30); await sleep(150); }
+      S.pageZoom=Z; C.pageNotZoomed=Object.keys(Z).every(k=>Z[k].s===1 && Z[k].x===0 && Z[k].y===0 && Z[k].st===0 && Z[k].sl===0); }
+
     if(ONLY.includes('rotate')){ await page.tap('#clear'); await T.seed(4); await T.setN('randN', 30); await page.tap('#randKnot'); await sleep(700); const n0=await page.evaluate(()=>crossings.length), L0=await layoutOf(page);
       await page.setViewportSize({width:812, height:375}); await sleep(700); const L1=await layoutOf(page), n1=await page.evaluate(()=>crossings.length); await page.screenshot({path:path.join(DIR, 'phone_side.png')});
       await page.setViewportSize({width:375, height:812}); await sleep(700); const L2=await layoutOf(page), n2=await page.evaluate(()=>crossings.length);
@@ -327,7 +359,7 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
   }catch(e){ out.error=String(e && e.stack || e).slice(0,600); }
   C.noErrors=log.pageErrors.length===0 && log.console.length===0 && dialogs.length===0;   // и ни одного окна сообщений, которого сценарий не ждал («Program error: …»)
   out.dialogs=dialogs.slice(0,5);
-  out.errors=log; out.nChecks=Object.keys(C).length; out.ok=!out.error && Object.keys(C).length>=(process.env.BPH_ONLY? 2 : 22) && Object.keys(C).every(k=>C[k]===true); out.failed=Object.keys(C).filter(k=>C[k]!==true);
+  out.errors=log; out.nChecks=Object.keys(C).length; out.ok=!out.error && Object.keys(C).length>=(process.env.BPH_ONLY? 2 : 26) && Object.keys(C).every(k=>C[k]===true); out.failed=Object.keys(C).filter(k=>C[k]!==true);
   await browser.close(); console.log(JSON.stringify(out, null, 1));
   function TOUCHROPE(){ return 22; }   // протяжка начинается дальше зоны пересечений (TOUCH.cross страницы)
 })();

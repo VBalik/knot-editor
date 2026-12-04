@@ -331,6 +331,7 @@ input[type=color]::-moz-color-swatch{border:none;border-radius:50%}
    sized for a finger. A window wider than 600 px with a mouse is touched only by the three invisible rules right below (tap flash, touch-action). */
 html,body{-webkit-tap-highlight-color:transparent}                           /* no grey flash under a finger */
 @media (pointer:coarse), (max-width:600px){ html,body{overscroll-behavior:none} }   /* no pull-to-refresh and no rubber band on a touch screen (a desktop trackpad keeps its back-swipe) */
+@media (pointer:coarse){ #app{touch-action:none} }   /* a touch screen: the browser does not pan or pinch-zoom the PAGE — two fingers on a bar or on the status line used to magnify the whole page up to 5 times; the 2D and 3D views have their own two-finger zoom */
 #gl{touch-action:none}                                                        /* a finger on the 3D view turns the knot, the browser does not pan or zoom the page */
 .topbar,.statuspill,.msHead,.stirdbg{touch-action:manipulation}              /* no double-tap zoom on the controls */
 @media (max-width:600px), (max-height:500px) and (pointer:coarse){
