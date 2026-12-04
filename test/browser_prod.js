@@ -169,6 +169,21 @@ function localThree(html){ const n0=html.length;
     if(isExp){ await page.goto('file://'+EXP); await page.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(800); const E0=await look(); out.steps.expControl={ver:E0.ver, strip:E0.strip, shown:E0.stripShown, fields:E0.fields.length, cfg:E0.cfg, words:E0.words};
       C.expBuildHasStrip=/-exp$/.test(E0.ver) && E0.strip && E0.stripShown && E0.fields.length===FIELDS.length && E0.words.test && E0.cfg.s2a===500 && E0.cfg.s2n===8 && E0.cfg.s2b===1; }   // и сохранённые тестовые значения экспериментальная сборка по-прежнему читает
   }catch(e){ out.error=String(e && e.stack || e).slice(0,800); }
-  out.errors=log; out.nChecks=Object.keys(C).length; out.ok=!out.error && out.nChecks>=(isExp? 18 : 17) && Object.keys(C).every(k=>C[k]===true);
+  // --- (5) 5.14: экран телефона (375×812, поле 2D шириной ~228 px) — Random даёт заданное число пересечений
+  try{ const ctxM=await browser.newContext({viewport:{width:375, height:812}, deviceScaleFactor:2, isMobile:true, hasTouch:true}); const pm=await ctxM.newPage(); const errsM=[]; pm.on('pageerror', e=>errsM.push(String(e).slice(0,200)));
+    await pm.goto('file://'+PROD); await pm.waitForFunction(()=>typeof window.__stirDbg==='function' && !!document.getElementById('gl'), null, {timeout:60000}); await sleep(600);
+    const field=await pm.evaluate(()=>{ const c=document.getElementById('draw'); return [c.clientWidth, c.clientHeight]; }), rows=[];
+    for(const n of [20, 60, 150]){ await pm.evaluate((n)=>{ const f=document.getElementById('randN'); f.value=String(n); f.dispatchEvent(new Event('input', {bubbles:true})); f.dispatchEvent(new Event('change', {bubbles:true})); }, n);
+      await pm.tap('#randKnot'); await sleep(900); rows.push(await pm.evaluate((n)=>({asked:n, got:crossings.length, closed:!!closedCurve, status:document.getElementById('status').textContent.slice(0,170)}), n)); }
+    await pm.screenshot({path:path.join(DIR, 'prod_phone_random.png')});
+    await pm.evaluate(()=>{ const f=document.getElementById('msN') || document.getElementById('ms'); if(f){ f.value='1'; f.dispatchEvent(new Event('input', {bubbles:true})); f.dispatchEvent(new Event('change', {bubbles:true})); } }); await pm.evaluate(()=>{ const f=document.getElementById('randN'); f.value='60'; f.dispatchEvent(new Event('change', {bubbles:true})); }); await pm.tap('#randKnot'); await sleep(900);
+    const n60=await pm.evaluate(()=>crossings.length), det60=await pm.evaluate(()=>knotDet); await pm.evaluate(()=>document.getElementById('play').click());
+    { const t=Date.now(); while(Date.now()-t<240000){ if(await pm.evaluate(()=>!running && /^P done/.test(document.getElementById('status').textContent))) break; await sleep(300); } }
+    const endM=await pm.evaluate(()=>({status:document.getElementById('status').textContent.slice(0,120), det:_detRobust(3)})); await ctxM.close();
+    out.steps.phone={field, rows, n60, det60, end:endM, errors:errsM};
+    C.randomOnPhone=field[0]>100 && field[0]<340 && rows.length===3 && rows.every(r=>r.got===r.asked && r.closed && !/⚠|wavy/.test(r.status)) && !/drawn at/.test(rows[0].status) && /drawn at \d+% scale/.test(rows[1].status) && /drawn at \d+% scale/.test(rows[2].status) &&   // 20 — сетка помещается; 60 и 150 — та же сетка в виртуальном поле, вид уменьшен, число точное
+      n60===60 && /^P done/.test(endM.status) && !/error|different knot/.test(endM.status) && endM.det===det60 && errsM.length===0;
+  }catch(e){ out.steps.phone={error:String(e && e.stack || e).slice(0,400)}; C.randomOnPhone=false; }
+  out.errors=log; out.nChecks=Object.keys(C).length; out.ok=!out.error && out.nChecks>=(isExp? 19 : 18) && Object.keys(C).every(k=>C[k]===true);
   await browser.close(); console.log(JSON.stringify(out));
 })();
