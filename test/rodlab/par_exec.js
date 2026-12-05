@@ -55,7 +55,7 @@
     r.ms=Math.round(performance.now()-t0); r.spawned=spawned-spawned0; r.posted=posted-posted0; r.frames=frames; r.renderErr=renderErr; r.phases=phases; r.inWorker=inWorker;
     r.winLens=_msWins.map(w=>perim(w.verts)); r.finalLen=perim(verts);   // 5.05-exp: длина нити каждой попытки (окна) и итога в главном виде
     r.lenDev=out.engine==='rod'? Math.max(Math.abs(r.finalLen/r.shownLen-1), ...r.winLens.map(L=>Math.abs(L/r.shownLen-1))) : null;
-    const sWant=3*zn*thickCoef*(perim(verts)/UNIT_DIV)*_thickFit;   // запретное расстояние: три диаметра нарисованной нити × Zone
+    const zH=(typeof zoneHard==='function')? zoneHard(zn) : zn, sWant=3*zH*thickCoef*(perim(verts)/UNIT_DIV)*_thickFit;   // запретное расстояние: три диаметра нарисованной нити × Zone (5.21-exp: Zone — мягкая зона, запрет снова 3·D — zoneHard)
     r.end={par:!!_par, running:H.running(), E:_msEnergies.map(e=>(e===undefined? null : +(+e).toFixed(5))), thick:_msThick.slice(), keys:_msKey.slice(), wins:_msWins.length, best:_msBest? +_msBest.E.toFixed(5) : null, bestKey:_msBest? _msBest.key : null, N, det:_detRobust(3), normE:+normE().toFixed(5),
       clear3D:lab? +lab.clearance(flat(verts), sWant).clear.toFixed(6) : null, status:H.dbg().status};
     const E=r.end.E, fin=E.filter(e=>e!==null && isFinite(e));
@@ -65,7 +65,7 @@
       mainIsBest:Math.abs(r.end.normE-r.end.best)<1e-4*r.end.best,
       detKept:(typeof detMatch==='function'? detMatch(r.end.det, knotDet, knotDetExact, knotDetRes) : r.end.det===knotDet),   /* 5.16-exp: определитель больше 2.8e14 сравнивается по остаткам (detMatch) — у диаграмм от ~170 пересечений число приблизительное */ statusDone:/^P done · Min: /.test(r.end.status) && / s parallel$/.test(r.end.status), wins:r.end.wins===ms, renderOk:!renderErr,
       liveStatus:phases.some(s=>/tries \d+\/\d+ done, \d+ running/.test(s)) && (out.engine!=='rod' || frames===0 || (phases.some(s=>/ · (swelling \d+%|straightening, step \d+) · E /.test(s)) && !phases.some(s=>/phase \d\/\d|· N \d/.test(s)))),
-      workerThick:inWorker.length>=ms && inWorker.every(q=>!q.err && q.tc===thick && q.zc===zn && q.key===constsKey() && (out.engine!=='rod' || Math.abs(q.s_over_u-3*zn*thick*q.fit)<1e-9)),   // воркер считает с толщиной из сообщения (а не с автоматической)
+      workerThick:inWorker.length>=ms && inWorker.every(q=>!q.err && q.tc===thick && q.zc===zn && q.key===constsKey() && (out.engine!=='rod' || Math.abs(q.s_over_u-3*((typeof zoneHard==='function')? zoneHard(zn) : zn)*thick*q.fit)<1e-9)),   // воркер считает с толщиной из сообщения (а не с автоматической)
       fitsDrawnThread:out.engine!=='rod' || r.end.clear3D===null || r.end.clear3D>=0.999,
       oneLength:out.engine!=='rod' || (r.winLens.length===ms && r.lenDev<1e-6) };
     if(typeof detMatch==='function'){ const mine=runMsgs.slice(rm0);   // 5.16-exp: страница шлёт воркеру остатки определителя диаграммы (иначе у диаграммы с приблизительным определителем воркер сравнил бы числа и дал ложное «different knot»); в статусах серии нет предупреждений о типе узла
