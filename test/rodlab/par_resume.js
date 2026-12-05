@@ -65,10 +65,10 @@
   const contOK=(q)=>q.resume && !q.diagram && q.n===q.jobN && q.n>0 && !!q.first && !!q.inside && !q.inside.err && q.inside.fromLift===false && q.inside.fromDiagram===false && q.inside.n===q.n && Math.abs(q.lenRel)<1e-12 &&
     q.first.E<=1.1*q.E0 && q.first.E>=0.2*q.E0 && q.first.inflate>=Math.min(1, q.infl0)-0.03;   // та же нить: Ê не выше остановленной (свежий лифт — в разы выше), набухание — не с нуля, длина — точно длина серии
   const endState=(shownLen, det0)=>{ const sWant=3*zoneCoef*thickCoef*(perim(verts)/UNIT_DIV)*_thickFit, E=_msEnergies.map(e=>(e===undefined? null : +(+e).toFixed(5))), winLens=_msWins.map(w=>perim(w.verts));
-    return {par:!!_par, hold:!!_parHold, running:H.running(), status:status().slice(0,170), play:playTxt(), stirDisabled:btn().disabled, E, wins:_msWins.length, best:_msBest? +_msBest.E.toFixed(5) : null, det:_detRobust(3), det0, normE:+normE().toFixed(5),
+    return {par:!!_par, hold:!!_parHold, running:H.running(), status:status().slice(0,170), play:playTxt(), stirDisabled:btn().disabled, E, wins:_msWins.length, best:_msBest? +_msBest.E.toFixed(5) : null, det:_detRobust(3), det0, same:(typeof detMatch==='function'? detMatch(_detRobust(3), det0, knotDetExact, knotDetRes) : _detRobust(3)===det0), normE:+normE().toFixed(5),
       clear3D:+lab.clearance(flat(verts), sWant).clear.toFixed(6), edge:+edgeDev(verts).toExponential(1), lenDev:+Math.max(Math.abs(perim(verts)/shownLen-1), ...winLens.map(L=>Math.abs(L/shownLen-1))).toExponential(1), steps:_msSteps.slice(), renderErr}; };
   const seriesOK=(e)=>{ const fin=e.E.filter(x=>x!==null && isFinite(x)); return !e.par && !e.hold && !e.running && e.E.length===ms && fin.length===ms && fin.every(x=>x>=0.99) && e.best!==null && fmtE(e.best)===fmtE(Math.min(...fin)) && Math.abs(e.normE-e.best)<1e-4*e.best &&
-    e.det===e.det0 && /^P done · Min: /.test(e.status) && / s parallel$/.test(e.status) && e.wins===ms && e.clear3D>=0.999 && e.lenDev<1e-6 && !e.renderErr && e.play==='Physics' && !e.stirDisabled; };
+    e.same===true && !/different knot|knot type changed/.test(e.status) && /^P done · Min: /.test(e.status) && / s parallel$/.test(e.status) && e.wins===ms && e.clear3D>=0.999 && e.lenDev<1e-6 && !e.renderErr && e.play==='Physics' && !e.stirDisabled; };
 
   if(only.includes('A')){ const b=begin(), A={start:b};
     A.p1=await stopWhen(P=>P.done===0 && P.active.size===Math.min(ms, P.W) && [...P.active.values()].every(a=>a.verts));   // у каждой идущей попытки есть первый снимок — часть ещё набухает
@@ -80,7 +80,7 @@
     checks.pausedSeriesWaits=b.par && b.K===ms && A.p1.ok && A.p1.hold && !A.p1.par && A.p1.play==='Resume' && !A.p1.stirDisabled && A.p1.before.stirDisabled===false && /^paused · try \d of \d stopped at E /.test(A.p1.status) && A.p1.jobs.every(j=>j.from) && A.p2.ok && A.p2.hold && A.p2.play==='Resume';
     checks.resumeRestartsWorkers=A.r1.started.par && A.r1.started.play==='Stop' && A.r1.started.spawned===ms && A.r2.started.par && A.r2.started.spawned===ms && /^P \(Physics\) · tries 0\/\d done, \d running/.test(A.r1.started.status);
     checks.stoppedTriesContinue=res.length===2*ms && res.every(contOK);   // обе паузы, все попытки: воркер продолжил ту же нить со снимка
-    checks.swellingContinues=A.p1.jobs.some(j=>j.infl<0.97) && A.r1.rows.filter(q=>q.infl0<0.97).every(q=>q.first && q.first.inflate>=q.infl0-0.03 && q.first.inflate>0.05);   // попытка, остановленная посреди набухания, набухает дальше, а не с нуля
+    checks.swellingContinues=A.p1.jobs.some(j=>j.infl<0.97) && A.r1.rows.filter(q=>q.infl0<0.97).every(q=>q.first && q.first.inflate>=q.infl0-0.03 && (q.infl0<0.08 || q.first.inflate>0.05));   /* 5.16-exp: попытку большой диаграммы пауза застаёт на первых процентах набухания — там порог 0.05 ничего не различает */   // попытка, остановленная посреди набухания, набухает дальше, а не с нуля
     checks.stepsContinue=A.end.steps.length===ms && Math.max(...A.end.steps)>Math.max(...A.p2.jobs.map(j=>j.steps0)) && A.p2.jobs.every(j=>j.steps0>=(A.p1.jobs[j.k]||{steps0:0}).steps0) && A.p2.jobs.some(j=>j.steps0>=(A.p1.jobs[j.k]||{steps0:0}).steps0+60);   // счёт шагов попытки идёт через обе паузы
     checks.resumedSeriesHonestEnd=seriesOK(A.end) && A.end.edge<1e-5; }   // итог воркера приходит в одинарной точности — рёбра равны до 1e-5
 
@@ -101,7 +101,7 @@
     const sWant=3*zoneCoef*thickCoef*(perim(verts)/UNIT_DIV)*_thickFit;
     C.click=click; C.end={status:status().slice(0,170), running:H.running(), stir:!!_stir, par:!!_par, hold:!!_parHold, det:_detRobust(3), clear3D:+lab.clearance(flat(verts), sWant).clear.toFixed(6), edge:+edgeDev(verts).toExponential(1), lenRel:+(perim(verts)/b.shownLen-1).toExponential(1), play:playTxt()}; out.C=C;
     checks.stirOverRunningSeries=!!click && !click.par && !click.hold && click.stir && /^S \(Stir/.test(click.status) && click.dead && Math.abs(click.Emain/click.Eshown-1)<0.25 && Math.abs(click.lenRel)<1e-12 &&
-      !C.end.running && !C.end.stir && !C.end.par && !C.end.hold && /^P done \(round \d after S\)/.test(C.end.status) && !/error|cannot start/.test(C.end.status) && C.end.det===b.det0 && C.end.clear3D>=0.999999 && C.end.edge<1e-9 && Math.abs(C.end.lenRel)<1e-9 && C.end.play==='Physics'; }
+      !C.end.running && !C.end.stir && !C.end.par && !C.end.hold && /^P done \(round \d after S\)/.test(C.end.status) && !/error|cannot start/.test(C.end.status) && (typeof detMatch==='function'? detMatch(C.end.det, b.det0, knotDetExact, knotDetRes) : C.end.det===b.det0) && C.end.clear3D>=0.999999 && C.end.edge<1e-9 && Math.abs(C.end.lenRel)<1e-9 && C.end.play==='Physics'; }
 
   H.el('clear').onclick();
   out.checks=checks; out.ok=Object.keys(checks).length>0 && Object.values(checks).every(v=>v===true); out.failed=Object.keys(checks).filter(k=>checks[k]!==true);

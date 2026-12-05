@@ -18,7 +18,7 @@
   const src=_workerSource(), cut=src.indexOf('\n;(function(){\n  const flat=');
   if(cut<0 || body.length<1000) return {err:'worker source layout not recognised'};
   const full=src.slice(0,cut)+body+src.slice(cut), script=new vm.Script(full, {filename:'worker.full.js'});
-  let spawned=0, posted=0; const T=req('three');
+  let spawned=0, posted=0; const T=req('three'); const runMsgs=[];   // 5.16-exp: сообщения 'run' страницы — с остатками определителя диаграммы
   let lab=null; try{ lab=req(path.join(path.dirname(process.mainModule.filename), 'rodlab', 'lab.js')); }catch(e){}
   let seen=new Set(), phases=[], frames=0, renderErr=null, inWorker=[];
   const sample=()=>{ const st=H.dbg().status, key=st.replace(/[\d.]+/g,'#'); if(!seen.has(key) && phases.length<14){ seen.add(key); phases.push(st.slice(0,170)); }
@@ -35,7 +35,7 @@
           if(!me.dead && me.onmessage){ me.onmessage({data:m}); sample(); } } };   // воркер → главный поток: сразу (воркеры здесь делят один поток Node и уступают очередь редко — отложенные сообщения пришли бы все в конце)
       sb.self=sb; vm.createContext(sb); this.sb=sb;
       try{ script.runInContext(sb); }catch(e){ setImmediate(()=>{ if(me.onerror) me.onerror({message:String(e && e.message || e)}); }); } }
-    postMessage(m){ const me=this; setImmediate(()=>{ if(me.dead) return; if(m && m.type==='run' && env.PX_POST) m.postMs=+env.PX_POST; Promise.resolve(me.sb.self.onmessage({data:m})).catch(e=>{ if(me.onerror) me.onerror({message:String(e)}); }); }); }
+    postMessage(m){ const me=this; if(m && m.type==='run') runMsgs.push({k:m.k, res:m.knotRes, exact:m.knotExact, det:m.knotDet}); setImmediate(()=>{ if(me.dead) return; if(m && m.type==='run' && env.PX_POST) m.postMs=+env.PX_POST; Promise.resolve(me.sb.self.onmessage({data:m})).catch(e=>{ if(me.onerror) me.onerror({message:String(e)}); }); }); }
     terminate(){ this.dead=true; } };
   parAvailable=()=>true; _parWorkerURL=()=>'blob:par-exec';
   const seeded=(seed, fn)=>{ const orig=Math.random; let sd=seed; Math.random=()=>{ sd=(Math.imul(sd,1103515245)+12345)&0x7fffffff; return sd/0x7fffffff; }; try{ fn(); } finally{ Math.random=orig; } };
@@ -43,7 +43,7 @@
   const flat=vs=>{ const a=new Float64Array(3*vs.length); for(let i=0;i<vs.length;i++){ a[3*i]=vs[i].x; a[3*i+1]=vs[i].y; a[3*i+2]=vs[i].z; } return a; };
   const perim=vs=>{ let t=0; for(let i=0;i<vs.length;i++) t+=vs[i].distanceTo(vs[(i+1)%vs.length]); return t; };
   async function series(thick, zone){   // одна параллельная серия целиком при заданном положении Thick (и Zone, 5.11-exp; по умолчанию ×1)
-    const zn=(zone>0? zone : 1), r={thick, zone:zn}; seen=new Set(); phases=[]; frames=0; renderErr=null; inWorker=[]; const spawned0=spawned, posted0=posted;
+    const zn=(zone>0? zone : 1), r={thick, zone:zn}; seen=new Set(); phases=[]; frames=0; renderErr=null; inWorker=[]; const spawned0=spawned, posted0=posted, rm0=runMsgs.length;
     H.el('clear').onclick(); H.setSlider('thick', thick); if(typeof zoneCoef!=='undefined'){ H.setSlider('zone', zn); if(window.__physFlush) window.__physFlush(); }
     if(/^r\d+$/.test(knot)) seeded(+(env.PX_SEED||4242), ()=>{ let t=0; do{ randomKnot(+knot.slice(1)); }while(isUnknot && t++<30); }); else H.clickPreset(knot);
     r.shownLen=perim(verts); H.set({ms}); const t0=performance.now();   // 5.05-exp: длина нити, показанной до старта
@@ -63,11 +63,14 @@
       allFinite:E.length===ms && E.every(e=>e!==null && isFinite(e) && e>=0.99),
       bestIsMin:r.end.best!==null && fin.length>0 && fmtE(r.end.best)===fmtE(Math.min(...fin)),   // правило 3.7: энергия, равная рекордной в показанных цифрах, рекорд не отбирает — сравнение в показанных цифрах (строгий минимум был нестабилен: лифты не засеяны)
       mainIsBest:Math.abs(r.end.normE-r.end.best)<1e-4*r.end.best,
-      detKept:r.end.det===knotDet, statusDone:/^P done · Min: /.test(r.end.status) && / s parallel$/.test(r.end.status), wins:r.end.wins===ms, renderOk:!renderErr,
+      detKept:(typeof detMatch==='function'? detMatch(r.end.det, knotDet, knotDetExact, knotDetRes) : r.end.det===knotDet),   /* 5.16-exp: определитель больше 2.8e14 сравнивается по остаткам (detMatch) — у диаграмм от ~170 пересечений число приблизительное */ statusDone:/^P done · Min: /.test(r.end.status) && / s parallel$/.test(r.end.status), wins:r.end.wins===ms, renderOk:!renderErr,
       liveStatus:phases.some(s=>/tries \d+\/\d+ done, \d+ running/.test(s)) && (out.engine!=='rod' || frames===0 || (phases.some(s=>/ · (swelling \d+%|straightening, step \d+) · E /.test(s)) && !phases.some(s=>/phase \d\/\d|· N \d/.test(s)))),
       workerThick:inWorker.length>=ms && inWorker.every(q=>!q.err && q.tc===thick && q.zc===zn && q.key===constsKey() && (out.engine!=='rod' || Math.abs(q.s_over_u-3*zn*thick*q.fit)<1e-9)),   // воркер считает с толщиной из сообщения (а не с автоматической)
       fitsDrawnThread:out.engine!=='rod' || r.end.clear3D===null || r.end.clear3D>=0.999,
-      oneLength:out.engine!=='rod' || (r.winLens.length===ms && r.lenDev<1e-6) };   // 5.05-exp (разбор): попытки параллельной серии — той же длины, что нить, показанная до старта (воркер получает длину в сообщении; допуск 1e-6 — итог возвращается одинарной точностью)   // rod: итог соблюдает запрет 3×D относительно нарисованной нити
+      oneLength:out.engine!=='rod' || (r.winLens.length===ms && r.lenDev<1e-6) };
+    if(typeof detMatch==='function'){ const mine=runMsgs.slice(rm0);   // 5.16-exp: страница шлёт воркеру остатки определителя диаграммы (иначе у диаграммы с приблизительным определителем воркер сравнил бы числа и дал ложное «different knot»); в статусах серии нет предупреждений о типе узла
+      r.checks.runMsgHasDetRes=mine.length>=ms && mine.every(q=>Array.isArray(q.res) && q.res.length===2 && q.res[0]===knotDetRes[0] && q.res[1]===knotDetRes[1] && q.exact===knotDetExact);
+      r.checks.noKnotTypeWarn=!/different knot|knot type changed|realized a/.test(r.end.status) && !phases.some(x=>/different knot|knot type changed|realized a/.test(x)); }   // 5.05-exp (разбор): попытки параллельной серии — той же длины, что нить, показанная до старта (воркер получает длину в сообщении; допуск 1e-6 — итог возвращается одинарной точностью)   // rod: итог соблюдает запрет 3×D относительно нарисованной нити
     r.ok=Object.values(r.checks).every(Boolean);
     return r;
   }
