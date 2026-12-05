@@ -38,7 +38,7 @@
   C.defaultName=/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(m0.shown) && m0.shown===dt.getFullYear()+'-'+p2(dt.getMonth()+1)+'-'+p2(dt.getDate())+' '+p2(dt.getHours())+':'+p2(dt.getMinutes()) && m0.name==='';
   C.newestFirst=r3.items.map(m=>m.id).join()===[idF, idO, idT].join() && r3.items[0].t>=r3.items[1].t && r3.items[1].t>=r3.items[2].t;
   C.count=H.el('rcMenuCnt').textContent==='3' && H.el('rcCount').textContent==='3';
-  C.subLine=r3.items[2].sub==='3 crossings · det 3' && r3.items[1].sub==='3 crossings · 3 over/under to choose' && r3.items[0].sub==='4 crossings · det 5';
+  C.subLine=r3.items[2].sub==='3 crossings · det 3' && r3.items[1].sub==='3 crossings' && r3.items[0].sub==='4 crossings · det 5';
   C.storedInBackend=(await mem.list()).length===3 && !!(await mem.getDiag(idT));
   C.notFromOtherWays=(()=>{ const n=R().n; ikApply(RES.tre); H.clickPreset('trefoil'); randomKnot(8); return R().n===n; })();   // only a picture import adds (Random, presets, the recogniser called directly — no)
 
