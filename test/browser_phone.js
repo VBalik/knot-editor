@@ -1,62 +1,72 @@
-// browser_phone.js — ТЕЛЕФОННАЯ ВЁРСТКА в настоящем Chromium (5.15-exp). НЕ через harness.js:  node test/browser_phone.js
+// browser_phone.js — СТРАНИЦА В БРАУЗЕРЕ ТЕЛЕФОНА в настоящем Chromium (5.15-exp; с 5.17 — вёрстка «одна страница с табами»). НЕ через harness.js:  node test/browser_phone.js
 //   BPH_PAGE=<файл> — другая страница (по умолчанию index.html), BPH_DIR — папка для копии страницы и снимков (test/out/browser_phone),
-//   BPH_ONLY=<разделы через запятую> — выборочно: layout,controls,run,wins,split,tap,drag,zoom,draw,robust,rotate,desktop,side,upload.
-// Слова владельца: «Сделай телефонную вёрстку». До 5.15 панели 2D и 3D на телефоне стояли рядом с минимальными ширинами 240 + 340 px: на экране
-// 375 px панель 3D обрезалась, от кнопки ▶ Physics было видно 17 px, кнопка Stir была за краем. С 5.15 в окне до 600 px панели стоят друг под другом.
+//   BPH_ONLY=<разделы через запятую> — выборочно: layout,controls,run,tabs,wins,tap,drag,zoom,draw,robust,rotate,desktop,side,safe,fit,upload.
+// До 5.15 панели 2D и 3D на телефоне стояли рядом с минимальными ширинами 240 + 340 px: на экране 375 px панель 3D обрезалась. В 5.15-exp они стояли
+// столбцом — владелец это отклонил: «И в вертикальном и в горизонтальном положении видна только одна часть либо 2d либо 3d, переключение через таб»,
+// «Кнопки physics и stir … видны только на вкладке 3d. А кнопки и управление пересечениями, видны только на вкладке 2d», «Смахивание можно убрать».
+// С 5.17 в окне до 600 px и на коротком сенсорном экране видна одна страница — 2D или 3D — и два таба; строка статуса общая.
 // Экраны эмулируются контекстом Chromium с касаниями (isMobile, hasTouch); касания — настоящие, через Input.dispatchTouchEvent (у событий указателя
 // pointerType 'touch'). Проверки:
-//   stackedLayout      — семь экранов телефонов (320×568 … 430×932): панель 2D над панелью 3D, обе во всю ширину; каждый орган управления целиком на
-//                        экране; ничего не выходит за правый край; оба холста не уже экрана минус 12 px и не ниже 150 / 180 px, размер растра равен
-//                        размеру на экране × DPR; строка статуса внутри поля 3D;
-//   fingerControls     — кнопки и чипы не ниже 36 px, шрифт числовых полей 16 px (iOS не увеличивает страницу при вводе), ползунки не короче 55 px;
-//   randomPhysicsStir  — Random 60 → 60 пересечений, касание ▶ Physics → «P done», кнопка Stir доступна, касание Stir запускает раунд, Stop его кончает;
+//   pagedLayout        — семь экранов телефонов (320×568 … 430×932): сверху строка из двух табов, под ней панель кнопок страницы, поле и строка статуса;
+//                        на странице 2D видны и целиком на экране Clear, Random, Upload и поле 2D, а Physics, Stir, Tries, Thick., Zone и вид 3D не видны;
+//                        на странице 3D — наоборот; табы и статус видны на обеих; ничего не выходит за край; холсты во всю ширину, не ниже 250 px, растр
+//                        равен размеру на экране × DPR и при смене страницы не меняется; статус во всю ширину под полем, на одном месте;
+//   fingerControls     — кнопки, чипы и табы не ниже 36 px, шрифт числовых полей 16 px (iOS не увеличивает страницу при вводе), ползунки не короче 55 px;
+//   randomPhysicsStir  — Random 60 → 60 пересечений (сообщение видно на странице 2D), таб 3D, касание Physics → «P done», Stir запускает раунд, Stop кончает;
+//   tabsSwitch         — страница по умолчанию 2D; касание места, где на странице 3D стоит Physics, счёт не запускает (и Clear со страницы 3D не достать);
+//                        таб 3D: aria-selected, выделение сдвинулось, панели поменялись, растры холстов прежние; во время Physics на странице 2D вид 3D
+//                        не рисуется (счётчик вызовов renderer.render стоит), счёт идёт и числа статуса меняются; на странице 3D вид рисуется снова;
+//                        стрелки на табах переключают страницу;
+//   statusOpens        — длинный статус обрезан двумя строками; касание строки статуса раскрывает весь текст (строка растёт вверх), второе сворачивает;
 //   tryWindowsRow      — серия из 5 попыток: пять окон в один ряд, каждое целиком в поле 3D; касание окна выбирает попытку; двойное касание заголовка
-//                        раскрывает окно, крестик сворачивает;
-//   splitterDrag       — разделитель тянется пальцем: высота панели 2D меняется, холсты перестраиваются, доля запоминается ('knot.topH') и переживает
-//                        перезагрузку, ширина настольного вида ('knot.leftW') не создаётся; двойное касание возвращает долю по умолчанию;
-//   tapFlipsCrossing   — касание в 10 px от центра пересечения переключает именно его (и только его), на отпускании; касание пустого места ничего не меняет;
-//   touchDoesNotStop   — касание поля 2D во время счёта Physics (без протяжки) счёт не останавливает;
-//   dragMovesRope      — протяжка пальцем от верёвочки двигает её: кривая изменилась, статус «edited», число пересечений и тип узла целы при малой протяжке;
-//   dragStaysUnderFinger — диаграмма на 150 пересечений показана уменьшенной: протяжка верёвочки на (30, 20) px — масштаб вида во время протяжки не меняется,
-//                        точка верёвочки остаётся под пальцем (до 5.15 вид подгонялся на каждом движении: верёвочка уходила на 40 px от пальца, масштаб
-//                        падал вдвое); на отпускании вид подгоняется — плавно, не рывком (при растянутом до 2 с переходе масштаб через 0.3 и 0.9 с лежит
-//                        между прежним и подогнанным), число пересечений цело; палец, ушедший далеко за край поля, верёвочку за край не уводит;
-//   pinchZoom          — два пальца разводятся на поле 2D: вид крупнее в 2 раза и больше, диаграмма не меняется; при увеличении касание в 6 px от центра
-//                        пересечения переключает именно его (10 из 10; без увеличения соседние стоят в 9–12 px); два пальца сдвигают вид; сведение
-//                        пальцев и двойное касание пустого места возвращают подогнанный вид; новая диаграмма показана подогнанной;
-//   touchStateSurvives — состояние касания не «залипает»: Clear, пока палец лежит на верёвочке, а потом движение пальца — без ошибок страницы, поле 2D
-//                        дальше отвечает (новая диаграмма подогнана, касание переключает пересечение); «щипок» продолжается, если один палец убрать и
-//                        вернуть; палец, лежащий на виде 3D, не мешает другому пальцу править диаграмму;
-//   splitExtremes      — экран 320×568: разделитель, утянутый до упора вниз и вверх, оставляет обеим панелям их кнопки и поле (вид 3D не ниже 100 px,
-//                        поле 2D не ниже 80 px), строка статуса на экране;
-//   mouseDragEases     — компьютер, мышь: после протяжки верёвочки вид 2D не прыгает — на отпускании он прежний и переходит к подогнанному плавно;
+//                        раскрывает окно (и оно остаётся раскрытым: «родной» dblclick следом его не сворачивает), крестик сворачивает; двойное касание заголовка
+//                        раскрытого окна сворачивает его и не раскрывает соседнее;
+//   triesFit           — двадцать попыток на самом маленьком экране (320×568 и на боку 568×320): все двадцать окон целиком в поле 3D;
+//   tapFlipsCrossing   — касание в 10 px от центра пересечения переключает именно его (и только его), на отпускании; касание пустого места ничего не меняет
 //   tapNearMiss        — касание в 19 px от пересечения (мимо кольца мыши, но ближе TOUCH.cross) переключает его и только его;
 //   tapPicksNearest    — уменьшенная диаграмма на 60 пересечений: касание точно в пересечение, рядом с которым (ближе 20 px) есть пересечения с меньшим
 //                        номером, переключает именно его — ближайшее, а не первое по списку;
-//   canvasFollowsField — поле 2D изменило размер без события окна (панель кнопок стала выше) — растр холста идёт за ним (ResizeObserver);
-//   pageNotZoomed      — два пальца, разведённые на панели кнопок, на строке статуса и на заголовке окна, страницу не увеличивают (visualViewport.scale
-//                        остаётся 1; до правки — до 5 раз), страница не прокручивается;
+//   touchDoesNotStop   — касание поля 2D во время счёта Physics (без протяжки) счёт не останавливает;
+//   dragStopsPhysics   — а протяжка верёвочки во время счёта — правка диаграммы: счёт остановлен, статус «edited»;
+//   dragMovesRope      — протяжка пальцем от верёвочки двигает её: кривая изменилась, статус «edited», число пересечений и тип узла целы при малой протяжке;
+//   dragStaysUnderFinger — диаграмма на 150 пересечений показана уменьшенной: протяжка верёвочки на (30, 20) px — масштаб вида во время протяжки не меняется,
+//                        точка верёвочки остаётся под пальцем; на отпускании вид подгоняется плавно; палец за краем поля верёвочку за край не уводит;
+//   pinchZoom          — два пальца разводятся на поле 2D: вид крупнее в 2 раза и больше, диаграмма не меняется; при увеличении касание в 6 px от центра
+//                        пересечения переключает именно его (10 из 10); два пальца сдвигают вид; сведение пальцев и двойное касание пустого места
+//                        возвращают подогнанный вид; новая диаграмма показана подогнанной;
 //   fingerDraws        — палец рисует замкнутую кривую с самопересечением: диаграмма построена; второй палец посреди штриха штрих не сбрасывает;
-//   rotation           — поворот экрана 375×812 → 812×375 → обратно: вид в два столбца и снова столбцом, холсты по размеру, диаграмма цела;
-//   desktopUntouched   — окна 1280×800 и 1920×1080 без касаний: панели рядом, панель кнопок 52 px со скруглением 999 px, кнопки и чипы 32 px, шрифт
-//                        числового поля 12 px, окно 601 px — тоже в два столбца;
-//   leftWidthKept      — ширина левой панели, выбранная разделителем на компьютере (600 px в окне 1000 px), переживает сужение окна до 560 px (панели
-//                        столбцом) и обратно: панель снова 600 px, запись 'knot.leftW' прежняя;
-//   sideTouch          — телефон на боку (812×375 и маленький 568×320, касания): панели рядом, органы управления под палец, всё на экране;
+//   touchStateSurvives — состояние касания не «залипает»: Clear, пока палец лежит на верёвочке, а потом движение пальца — без ошибок страницы, поле 2D
+//                        дальше отвечает; «щипок» продолжается, если один палец убрать и вернуть; палец, лежащий на панели кнопок, не мешает другому
+//                        пальцу править диаграмму;
+//   canvasFollowsField — поле 2D изменило размер без события окна (панель кнопок стала выше) — растр холста идёт за ним (ResizeObserver);
+//   pageNotZoomed      — два пальца, разведённые на панели кнопок, на табах, на строке статуса и на панели 3D, страницу не увеличивают
+//                        (visualViewport.scale остаётся 1), страница не прокручивается;
+//   rotation           — поворот экрана 375×812 → 812×375: по-прежнему одна страница, табы «2D | 3D» встают в верхнюю строку слева от панели кнопок,
+//                        поле не ниже 280 px, страница та же; переключение на 3D на боку; поворот обратно — страница 3D сохранилась, холсты по размеру;
+//   desktopUntouched   — окна 1280×800, 1920×1080 и 601×900 без касаний: табов нет, обе панели рядом и видны, статус внутри поля 3D, панель кнопок 52 px
+//                        со скруглением 999 px, кнопки и чипы 32 px, шрифт числового поля 12 px;
+//   leftWidthKept      — ширина левой панели, выбранная разделителем на компьютере (600 px в окне 1000 px), переживает сужение окна до 560 px (страницы
+//                        с табами) и обратно: панель снова 600 px, запись 'knot.leftW' прежняя;
+//   mouseDragEases     — компьютер, мышь: после протяжки верёвочки вид 2D не прыгает — на отпускании он прежний и переходит к подогнанному плавно;
+//   sideTouch          — телефон на боку (812×375 и маленький 568×320, касания): одна страница, табы в строке с панелью кнопок (у 812×375 строка одна,
+//                        48 px), статус поверх поля, органы управления под палец, всё на экране, поле не ниже 280 px (у маленького — 180 px);
+//   safeArea           — безопасная зона (в разметке viewport-fit=cover; настоящие env(safe-area-inset-*) подменяются командой протокола отладки
+//                        Emulation.setSafeAreaInsetsOverride, а где её нет — переменными страницы --sat/--sar/--sab/--sal): iPhone 393×852 с отступами 59 сверху и 34 снизу — табы ниже островка, статус выше полоски Home; на боку
+//                        852×393 с отступами 59 слева и справа и 21 снизу — табы, кнопки, поле и статус внутри безопасной зоны; обе страницы целы;
 //   uploadAndroid      — загрузка картинки с телефона, Android (контекст с User-Agent Android): кнопка Upload открывает меню «Photos / Files», оба пункта под
 //                        палец и на экране, касание мимо закрывает меню; «Photos» открывает выбор с accept="image/*" (системный выбор фото), «Files» — поле,
 //                        в списке типов которого есть не-картинка (обычный выбор файлов); рисунок трилистника (PNG) → «image: 3 crossings», det 3; тот же
 //                        рисунок как фото JPEG, повёрнутое на бок с пометкой EXIF, читается в правильном положении; файл не-картинка и HEIC, который браузер
-//                        не открыл, дают понятное сообщение; из загруженной диаграммы Physics доходит до покоя;
+//                        не открыл, дают понятное сообщение; из загруженной диаграммы Physics (на странице 3D) доходит до покоя;
 //   uploadIphone       — iPhone (User-Agent iPhone): меню нет, Upload сразу открывает системный выбор (там «Photo Library / Take Photo / Choose File») с
 //                        accept="image/*"; фото 12 Мп (4032×3024) уменьшается до 1600 px и распознаётся;
 //   uploadDesktop      — компьютер: Upload сразу открывает выбор файла, как прежде, картинка распознаётся;
 //   noErrors           — ошибок страницы и консоли нет.
-// На странице 5.14 падают все проверки, кроме desktopUntouched и noErrors (на ней касание идёт путём мыши, панели стоят рядом).
+// На странице 5.16 (вёрстка столбцом) падают pagedLayout, tabsSwitch, rotation, sideTouch, safeArea и проверки, которым нужны табы.
 'use strict';
 const fs=require('fs'), path=require('path'), {chromium}=require('playwright');
 const ROOT=path.resolve(__dirname, '..'), SRC=path.resolve(process.env.BPH_PAGE||path.join(ROOT, 'index.html')), DIR=path.resolve(process.env.BPH_DIR||path.join(ROOT, 'test/out/browser_phone'));
-const ONLY=(process.env.BPH_ONLY||'layout,controls,run,wins,split,tap,drag,zoom,draw,robust,rotate,desktop,side,upload').split(',');
+const ONLY=(process.env.BPH_ONLY||'layout,controls,run,tabs,wins,tap,drag,zoom,draw,robust,rotate,desktop,side,safe,fit,upload').split(',');
 fs.mkdirSync(DIR, {recursive:true});
 const sleep=ms=>new Promise(r=>setTimeout(r, ms));
 // модули three.js берутся из пакетов стенда: CDN из облака недоступен
@@ -98,6 +108,10 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       move:(x, y, id)=>cdp.send('Input.dispatchTouchEvent', {type:'touchMove', touchPoints:[{x, y, id:id||0}]}),
       end:()=>cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]}),
       tap:async(x, y)=>{ await T.start(x, y); await sleep(40); await T.end(); await sleep(60); },
+      // двойное касание с заданным временем событий (touchStart/touchEnd несут timestamp): под нагрузкой программная отрисовка доставляет касания с задержкой в сотни мс,
+      // и «палец лежал 40 мс» приходило странице как 400–500 мс — не касание; у настоящего пальца время события — время нажатия
+      dbl:async(x, y)=>{ let t=Date.now()/1000; for(let i=0;i<2;i++){ await cdp.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[{x, y, id:0}], timestamp:t}); await sleep(40);
+          await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[], timestamp:t+0.05}); await sleep(120); t+=0.25; } },
       two:(type, a, b)=>cdp.send('Input.dispatchTouchEvent', {type, touchPoints:[{x:a[0], y:a[1], id:0}, {x:b[0], y:b[1], id:1}]}),
       // щипок: два пальца от расстояния d0 до d1 вокруг точки (cx, cy), затем сдвиг обоих на (px, py)
       pinch:async(cx, cy, d0, d1, px, py)=>{ px=px||0; py=py||0; await T.start(cx-d0/2, cy, 0); await sleep(30); await T.two('touchStart', [cx-d0/2, cy], [cx+d0/2, cy]); await sleep(30);
@@ -109,63 +123,96 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       seed:(sd)=>page.evaluate((sd)=>{ let s=sd; Math.random=()=>{ s=(Math.imul(s,1103515245)+12345)&0x7fffffff; return s/0x7fffffff; }; }, sd),
       rect:(id)=>page.evaluate((id)=>{ const b=document.getElementById(id).getBoundingClientRect(); return {x:b.left, y:b.top, w:b.width, h:b.height}; }, id),
       status:()=>page.evaluate(()=>document.getElementById('status').textContent),
+      // страница телефонной вёрстки: касание таба (в широком окне табов нет — ничего не делает)
+      go:async(pg)=>{ if(!(await page.evaluate(()=>!!(window.__paged && window.__paged())))) return; if((await page.evaluate(()=>window.__page()))===pg) return; await page.tap(pg==='3d'? '#tab3d' : '#tab2d'); await sleep(250); },
+      pg:()=>page.evaluate(()=>window.__page? window.__page() : null),
       waitDone:async(ms)=>{ const t=Date.now(); while(Date.now()-t<ms){ if(await page.evaluate(()=>!running && !_stir && /^P done/.test(document.getElementById('status').textContent))) return true; await sleep(250); } return false; } };
     return T; };
   // состояние раскладки одной командой
   const layoutOf=(page)=>page.evaluate(()=>{ const R=(e)=>{ const b=e.getBoundingClientRect(); return {x:b.left, y:b.top, w:b.width, h:b.height, r:b.right, b:b.bottom}; }, g=(id)=>document.getElementById(id), vw=innerWidth, vh=innerHeight, o={vw, vh};
-    for(const id of ['left','right','splitter','draw','gl','statusPill','clear','randKnot','randN','imgLoad','play','stir','msN','thick','zone']) o[id]=R(g(id));
+    for(const id of ['left','right','splitter','draw','gl','statusPill','clear','randKnot','randN','imgLoad','play','stir','msN','thick','zone','tabs','tab2d','tab3d']) o[id]=R(g(id));
+    const shown=(id)=>{ const e=g(id), b=e.getBoundingClientRect(); if(!(b.width>0 && b.height>0) || getComputedStyle(e).visibility==='hidden') return false; const t=document.elementFromPoint(b.left+b.width/2, b.top+b.height/2); return !!t && (t===e || e.contains(t) || t.contains(e)); };   // виден и не закрыт другим элементом
+    o.shown={}; for(const id of ['clear','randKnot','randN','imgLoad','play','stir','msN','thick','zone','draw','gl','statusPill','tab2d','tab3d']) o.shown[id]=shown(id);
+    { const cs=getComputedStyle(g('app')); o.paged=cs.getPropertyValue('--paged').trim()==='1'; o.land=cs.getPropertyValue('--land').trim()==='1'; o.page=window.__page? window.__page() : null; o.glHidden=(typeof _glHidden!=='undefined')? _glHidden : null; o.barL=R(document.querySelector('#left .topbar')); o.barR=R(document.querySelector('#right .topbar')); }
     o.dir=getComputedStyle(g('app')).flexDirection; o.scrollW=document.documentElement.scrollWidth; o.scrollH=document.documentElement.scrollHeight;
     let over=[]; for(const e of document.querySelectorAll('#app *')){ if(getComputedStyle(e).display==='none') continue; const b=e.getBoundingClientRect(); if(b.width>0 && b.height>0 && (b.right>vw+0.5 || b.left<-0.5 || b.bottom>vh+0.5)) over.push(e.id||e.className||e.tagName); } o.over=over.slice(0,6);
     const dpr=(typeof DPR!=='undefined')? DPR : 1, d=g('draw'), c=g('gl'); o.bitmap={dw:d.width, dh:d.height, gw:c.width, gh:c.height, dpr, pr:(typeof renderer!=='undefined')? renderer.getPixelRatio() : 1};
     o.heights=[...document.querySelectorAll('.topbar button, .topbar .chip')].filter(e=>e.offsetWidth>0 && !e.closest('.chip button') && !(e.tagName==='BUTTON' && e.closest('.chip'))).map(e=>Math.round(e.getBoundingClientRect().height));
     o.fonts=[...document.querySelectorAll('.topbar input[type=number]')].filter(e=>e.offsetWidth>0).map(e=>parseFloat(getComputedStyle(e).fontSize)); o.sliders=[...document.querySelectorAll('.topbar input[type=range]')].filter(e=>e.offsetWidth>0).map(e=>Math.round(e.getBoundingClientRect().width));
     const tb=document.querySelector('#left .topbar'), cs=getComputedStyle(tb); o.bar={h:Math.round(tb.getBoundingClientRect().height), radius:cs.borderRadius, minH:cs.minHeight}; o.chipH=Math.round(document.querySelector('#left .chip').getBoundingClientRect().height); o.numFont=getComputedStyle(g('randN')).fontSize;
-    o.stacked=window.__stacked? window.__stacked() : null; return o; });
+    return o; });
   const bitmapOk=(L)=>Math.abs(L.bitmap.dw-Math.floor(L.draw.w*L.bitmap.dpr))<=1 && Math.abs(L.bitmap.dh-Math.floor(L.draw.h*L.bitmap.dpr))<=1 && Math.abs(L.bitmap.gw-L.gl.w*L.bitmap.pr)<=2 && Math.abs(L.bitmap.gh-L.gl.h*L.bitmap.pr)<=2;
   const inside=(r, L)=>r.x>=-0.5 && r.y>=-0.5 && r.r<=L.vw+0.5 && r.b<=L.vh+0.5 && r.w>0 && r.h>0;
   try{
     // ---------- (1) раскладка на семи экранах ----------
+    const D2=['clear','randKnot','randN','imgLoad'], D3=['play','stir','msN','thick','zone'];   // управление диаграммой — страница 2D; Physics, Stir и настройки нити — страница 3D
+    const pageOk=(L, w, pg)=>{ const on=(pg==='2d'? D2 : D3), off=(pg==='2d'? D3 : D2), cv=(pg==='2d'? 'draw' : 'gl'), other=(pg==='2d'? 'gl' : 'draw');
+      return L.paged && L.page===pg && on.every(id=>L.shown[id] && inside(L[id], L)) && off.every(id=>!L.shown[id]) && L.shown[cv] && !L.shown[other] && L.shown.tab2d && L.shown.tab3d && L.shown.statusPill && inside(L.statusPill, L) && L.over.length===0 && L.scrollW<=w && L.glHidden===(pg==='2d'); };
     if(ONLY.includes('layout') || ONLY.includes('controls')){ const rows=[];
       for(const [w, h] of PHONES){ const T=await open(w, h, true); await T.seed(5); await T.setN('randN', 12); await T.page.tap('#randKnot'); await sleep(500); const L=await layoutOf(T.page);
-        rows.push({vp:w+'x'+h, dir:L.dir, left:[L.left.x, L.left.y, L.left.w, L.left.h].map(Math.round), right:[L.right.x, L.right.y, L.right.w, L.right.h].map(Math.round), draw:[L.draw.w, L.draw.h].map(Math.round), gl:[L.gl.w, L.gl.h].map(Math.round), over:L.over, scrollW:L.scrollW,
-          stacked:L.dir==='column' && L.left.b<=L.right.y+0.5 && Math.abs(L.left.w-w)<1 && Math.abs(L.right.w-w)<1,
-          controls:['clear','randKnot','randN','imgLoad','play','stir','msN','thick','zone'].filter(id=>!inside(L[id], L)),
-          canvases:L.draw.w>=w-12 && L.draw.h>=150 && L.gl.w>=w-12 && L.gl.h>=180 && bitmapOk(L), pillIn:L.statusPill.x>=L.gl.x-0.5 && L.statusPill.r<=L.gl.r+0.5 && L.statusPill.b<=L.gl.b+0.5 && L.statusPill.y>=L.gl.y,
-          heights:[Math.min(...L.heights), Math.max(...L.heights)], fonts:L.fonts, sliders:L.sliders, barRadius:L.bar.radius});
         if(w===375 && h===812) await T.page.screenshot({path:path.join(DIR, 'phone_375x812.png')}); if(w===320) await T.page.screenshot({path:path.join(DIR, 'phone_320x568.png')});
+        await T.go('3d'); const L3=await layoutOf(T.page); if(w===375 && h===812) await T.page.screenshot({path:path.join(DIR, 'phone_375x812_3d.png')});
+        rows.push({vp:w+'x'+h, paged:L.paged, land:L.land, tabs:[L.tabs.x, L.tabs.y, L.tabs.w, L.tabs.h].map(Math.round), tab:[L.tab2d.w, L.tab2d.h].map(Math.round), draw:[L.draw.w, L.draw.h].map(Math.round), gl:[L3.gl.w, L3.gl.h].map(Math.round), over:L.over.concat(L3.over), scrollW:L.scrollW,
+          p2:pageOk(L, w, '2d'), p3:pageOk(L3, w, '3d'),
+          tabsTop:!L.land && L.tabs.y>=0 && L.tabs.y<=8 && L.tabs.w>=w-12 && L.tab2d.h>=36 && L.tab3d.h>=36 && L.tab2d.w>=120 && L.tab3d.w>=120 && L.barL.y>=L.tabs.b && L3.barR.y>=L3.tabs.b,   // табы — своя строка над панелью кнопок
+          canvases:L.draw.w>=w-12 && L.draw.h>=250 && L3.gl.w>=w-12 && L3.gl.h>=250 && bitmapOk(L) && bitmapOk(L3) && Math.abs(L.draw.b-L3.gl.b)<1 && L.bitmap.dw===L3.bitmap.dw && L.bitmap.gh===L3.bitmap.gh,   // холсты при смене страницы размер не меняют
+          pill:L.statusPill.w>=w-14 && L.statusPill.b>=L.draw.b && L3.statusPill.b>=L3.gl.b && L.statusPill.h<=62 && Math.abs(L.statusPill.b-L3.statusPill.b)<1,   // строка статуса — под полем, во всю ширину, на обеих страницах на одном месте
+          heights:[Math.min(...L.heights), Math.max(...L.heights)], fonts:L.fonts, sliders:L3.sliders, barRadius:L.bar.radius});
         await T.ctx.close(); }
       S.layout=rows;
-      if(ONLY.includes('layout')) C.stackedLayout=rows.length===PHONES.length && rows.every(r=>r.stacked && r.controls.length===0 && r.over.length===0 && r.scrollW<=+r.vp.split('x')[0] && r.canvases && r.pillIn);
+      if(ONLY.includes('layout')) C.pagedLayout=rows.length===PHONES.length && rows.every(r=>r.paged && !r.land && r.p2 && r.p3 && r.tabsTop && r.canvases && r.pill);
       if(ONLY.includes('controls')) C.fingerControls=rows.every(r=>r.heights[0]>=36 && r.fonts.length===2 && r.fonts.every(f=>f>=16) && r.sliders.length===2 && r.sliders.every(v=>v>=55)); }
 
     // ---------- (2) основной сценарий на 375×812 ----------
     const T=await open(375, 812, true), page=T.page;
     if(ONLY.includes('run')){ await T.seed(11); await T.setN('randN', 60); await page.tap('#randKnot'); await sleep(900); const n=await page.evaluate(()=>crossings.length), st0=await T.status();
-      await T.setN('msN', 1); await page.tap('#play'); const started=await page.evaluate(()=>running || /^P/.test(document.getElementById('status').textContent)); const done=await T.waitDone(240000); const st1=await T.status();
+      const pill2d=await page.evaluate(()=>document.getElementById('stText').textContent.slice(0,40));   // сообщение о диаграмме видно на странице 2D
+      await T.go('3d'); await T.setN('msN', 1); await page.tap('#play'); const started=await page.evaluate(()=>running || /^P/.test(document.getElementById('status').textContent)); const done=await T.waitDone(240000); const st1=await T.status();
       const stirOn=await page.evaluate(()=>!document.getElementById('stir').disabled); const pill=await page.evaluate(()=>{ const p=document.getElementById('statusPill').getBoundingClientRect(), t=document.getElementById('stText'); return {text:t.textContent.slice(0,60), b:p.bottom, vh:innerHeight, h:p.height}; });
       await page.tap('#stir'); await sleep(1200); const inStir=await page.evaluate(()=>!!_stir), stS=await T.status(); await page.tap('#play'); await sleep(600); const afterStop=await page.evaluate(()=>({stir:!!_stir, running, label:document.getElementById('play').textContent}));
-      S.run={n, st0:st0.slice(0,120), started, done, st1:st1.slice(0,100), stirOn, pill, inStir, stS:stS.slice(0,80), afterStop};
-      C.randomPhysicsStir=n===60 && /drawn at \d+% scale/.test(st0) && done && /^P done/.test(st1) && stirOn && pill.text.length>0 && pill.b<=pill.vh && inStir && /^S/.test(stS) && !afterStop.stir && !afterStop.running; }
+      S.run={n, st0:st0.slice(0,120), pill2d, started, done, st1:st1.slice(0,100), stirOn, pill, inStir, stS:stS.slice(0,80), afterStop};
+      C.randomPhysicsStir=n===60 && /^random diagram: 60/.test(pill2d) && done && /^P done/.test(st1) && stirOn && pill.text.length>0 && pill.b<=pill.vh && inStir && /^S/.test(stS) && !afterStop.stir && !afterStop.running; }
 
-    if(ONLY.includes('wins')){ await page.tap('#clear'); await T.seed(3); await T.setN('randN', 10); await page.tap('#randKnot'); await sleep(500); await T.setN('msN', 5); await page.tap('#play'); const done=await T.waitDone(240000); await sleep(600);
+    if(ONLY.includes('tabs')){ const R={}; await T.go('2d'); await page.tap('#clear'); await T.seed(11); await T.setN('randN', 60); await page.tap('#randKnot'); await sleep(900); await T.setN('msN', 1);
+      const St=()=>page.evaluate(()=>{ const g=id=>document.getElementById(id), d=g('draw'), c=g('gl'); return {page:window.__page(), sel:[g('tab2d').getAttribute('aria-selected'), g('tab3d').getAttribute('aria-selected')], attr:g('app').getAttribute('data-page'), glHidden:_glHidden, running, bm:[d.width, d.height, c.width, c.height],
+          vis:{left:getComputedStyle(g('left')).visibility, right:getComputedStyle(g('right')).visibility}, thumb:Math.round(document.querySelector('#tabs .tabThumb').getBoundingClientRect().left), st:g('stText').textContent.slice(0,50), nums:g('stNums').textContent.slice(0,60)}; });
+      R.s0=await St();
+      // кнопки страницы 3D на странице 2D не достать (и наоборот): под местом, где стоит кнопка другой страницы, лежит элемент показанной страницы
+      const under=(ids)=>page.evaluate((ids)=>ids.map(id=>{ const b=document.getElementById(id).getBoundingClientRect(), t=document.elementFromPoint(b.left+b.width/2, b.top+b.height/2); return t? (t.closest('#left')? 'left' : t.closest('#right')? 'right' : t.closest('#tabs')? 'tabs' : (t.id||t.tagName)) : null; }), ids);
+      R.under2d=await under(['play','stir','msN','zone']);
+      await page.tap('#tab3d'); await sleep(450); R.s1=await St(); R.under3d=await under(['clear','randKnot','imgLoad']);
+      // Physics идёт; на странице 2D вид 3D не рисуется, а статус продолжает обновляться; возврат на 3D — вид рисуется снова
+      await page.evaluate(()=>{ window.__frames=0; const rr=renderer.render.bind(renderer); renderer.render=function(a, b){ window.__frames++; return rr(a, b); }; });
+      await page.tap('#play'); await sleep(900); const f0=await page.evaluate(()=>window.__frames); await page.tap('#tab2d'); await sleep(300); const f1=await page.evaluate(()=>window.__frames); R.s2=await St(); await sleep(1500); const f2=await page.evaluate(()=>window.__frames); R.s3=await St();
+      await page.tap('#tab3d'); await sleep(900); const f3=await page.evaluate(()=>window.__frames); R.s4=await St(); R.frames=[f0, f1, f2, f3];
+      await page.tap('#play'); await sleep(500); R.stopped=await page.evaluate(()=>({running, label:document.getElementById('play').textContent}));
+      // стрелки на табах (клавиатура)
+      await page.focus('#tab3d'); await page.keyboard.press('ArrowLeft'); await sleep(200); R.key1=await T.pg(); await page.keyboard.press('ArrowRight'); await sleep(200); R.key2=await T.pg(); await T.go('2d');
+      S.tabs=R;
+      C.tabsSwitch=R.s0.page==='2d' && R.s0.sel.join()==='true,false' && R.s0.vis.left==='visible' && R.s0.vis.right==='hidden' && R.s0.glHidden===true && R.under2d.every(x=>x==='left') && R.under3d.every(x=>x==='right') &&
+        R.s1.page==='3d' && R.s1.attr==='3d' && R.s1.sel.join()==='false,true' && R.s1.vis.left==='hidden' && R.s1.vis.right==='visible' && R.s1.glHidden===false && R.s1.thumb>R.s0.thumb+100 && R.s1.bm.join()===R.s0.bm.join() &&
+        f0>0 && R.s2.running===true && R.s2.glHidden===true && f2===f1 && R.s3.running===true && R.s3.nums.length>0 && R.s3.nums!==R.s2.nums && f3>f2 && R.s4.glHidden===false && R.s4.bm.join()===R.s0.bm.join() && R.stopped.running===false && R.key1==='2d' && R.key2==='3d';
+      // длинный статус обрезан двумя строками; касание строки статуса раскрывает текст, второе — сворачивает
+      await page.tap('#clear'); await T.seed(13); await T.setN('randN', 150); await page.tap('#randKnot'); await sleep(2500);   // 150 пересечений: диаграмма показана уменьшенной, статус с припиской в три-четыре строки
+      const Tx=()=>page.evaluate(()=>{ const t=document.getElementById('stText'), p=document.getElementById('statusPill'), b=p.getBoundingClientRect(); return {open:p.classList.contains('open'), sh:t.scrollHeight, ch:t.clientHeight, h:Math.round(b.height), b:Math.round(b.bottom), y:Math.round(b.top), vh:innerHeight}; });
+      const x0=await Tx(), pl=await T.rect('statusPill'); await T.tap(pl.x+pl.w/2, pl.y+pl.h/2); await sleep(300); const x1=await Tx(); await T.tap(pl.x+pl.w/2, pl.y+pl.h/2); await sleep(300); const x2=await Tx();
+      S.statusOpen={x0, x1, x2}; C.statusOpens=!x0.open && x0.sh>x0.ch+4 && x1.open && x1.sh<=x1.ch+1 && x1.h>x0.h && x1.b===x0.b && x1.y>=0 && !x2.open && x2.h===x0.h; }
+
+    if(ONLY.includes('wins')){ await T.go('2d'); await page.tap('#clear'); await T.seed(3); await T.setN('randN', 10); await page.tap('#randKnot'); await sleep(500); await T.go('3d'); await T.setN('msN', 5); await page.tap('#play'); const done=await T.waitDone(240000); await sleep(600);
       const W=()=>page.evaluate(()=>{ const g=document.getElementById('gl').getBoundingClientRect(); return {gl:[g.left, g.top, g.right, g.bottom], wins:[...document.querySelectorAll('.msWin')].map(w=>{ const b=w.getBoundingClientRect(), h=w.querySelector('.msHead').getBoundingClientRect(); return {k:+w.dataset.k, x:b.left, y:b.top, r:b.right, b:b.bottom, w:b.width, h:b.height, hx:h.left+h.width/2, hy:h.top+h.height/2, cls:w.className, vis:getComputedStyle(w).visibility}; })}; });
       const w0=await W(); const row=w0.wins.length===5 && w0.wins.every(w=>Math.abs(w.y-w0.wins[0].y)<1 && w.x>=w0.gl[0] && w.r<=w0.gl[2]+0.5 && w.y>=w0.gl[1] && w.b<=w0.gl[3] && w.w>=50 && w.h>=60);
       const t2=w0.wins.find(w=>w.k===2) || w0.wins[1]; await T.tap(t2.x+t2.w/2, t2.b-18); await sleep(400); const w1=await W(); const selected=!!(w1.wins.find(w=>w.k===t2.k)||{cls:''}).cls.match(/\bshown\b/);
-      await T.tap(t2.hx, t2.hy); await sleep(120); await T.tap(t2.hx, t2.hy); await sleep(900); const w2=await W(); const mx=w2.wins.find(w=>/\bmax\b/.test(w.cls)); const expanded=!!mx && mx.k===t2.k && mx.w>w0.gl[2]-w0.gl[0]-20;
+      await T.dbl(t2.hx, t2.hy); await sleep(900); const w2=await W(); const mx=w2.wins.find(w=>/\bmax\b/.test(w.cls)); const expanded=!!mx && mx.k===t2.k && mx.w>w0.gl[2]-w0.gl[0]-20;
       await page.screenshot({path:path.join(DIR, 'phone_window_max.png')});
       if(mx){ const cb=await page.evaluate(()=>{ const b=document.querySelector('.msWin.max .msClose').getBoundingClientRect(); return [b.left+b.width/2, b.top+b.height/2, b.width, b.height]; }); await T.tap(cb[0], cb[1]); await sleep(900); }
       const w3=await W(); const collapsed=!w3.wins.some(w=>/\bmax\b/.test(w.cls)) && w3.wins.length===5 && w3.wins.every(w=>w.vis!=='hidden');
-      S.wins={done, n:w0.wins.length, row, tile:[Math.round(w0.wins[0].w), Math.round(w0.wins[0].h)], selected, expanded, collapsed};
-      C.tryWindowsRow=done && row && selected && expanded && collapsed; await page.screenshot({path:path.join(DIR, 'phone_series.png')}); }
+      // двойное касание заголовка раскрытого окна сворачивает его — и не раскрывает окно, оказавшееся под пальцем («родной» dblclick, который Chromium шлёт после двух касаний, не должен действовать второй раз)
+      await T.dbl(t2.hx, t2.hy); await sleep(900); const w4=await W(), mx4=w4.wins.find(w=>/\bmax\b/.test(w.cls)); let dblCollapsed=false;
+      if(mx4){ await T.dbl(mx4.hx, mx4.hy); await sleep(900); const w5=await W(); dblCollapsed=mx4.k===t2.k && !w5.wins.some(w=>/\bmax\b/.test(w.cls)) && w5.wins.length===5 && w5.wins.every(w=>w.vis!=='hidden'); }
+      S.wins={done, n:w0.wins.length, row, tile:[Math.round(w0.wins[0].w), Math.round(w0.wins[0].h)], selected, expanded, collapsed, dblCollapsed, mx:mx? {k:mx.k, w:Math.round(mx.w), h:Math.round(mx.h)} : null, want:[t2.k, Math.round(w0.gl[2]-w0.gl[0]-20)]};
+      C.tryWindowsRow=done && row && selected && expanded && collapsed && dblCollapsed; await page.screenshot({path:path.join(DIR, 'phone_series.png')}); }
 
-    if(ONLY.includes('split')){ const L0=await layoutOf(page); const sp=L0.splitter, x=sp.x+sp.w/2, y=sp.y+sp.h/2; await T.drag(x, y, x, y-90, 9); await sleep(400); const L1=await layoutOf(page);
-      const ls=await page.evaluate(()=>({topH:localStorage.getItem('knot.topH'), leftW:localStorage.getItem('knot.leftW'), css:document.getElementById('app').style.getPropertyValue('--topH')}));
-      await page.reload(); await page.waitForFunction(()=>typeof randomKnot==='function' && !!document.getElementById('gl'), null, {timeout:60000}); await sleep(600); const L2=await layoutOf(page);
-      const sp2=L2.splitter; await T.tap(sp2.x+sp2.w/2, sp2.y+sp2.h/2); await sleep(120); await T.tap(sp2.x+sp2.w/2, sp2.y+sp2.h/2); await sleep(500); const L3=await layoutOf(page); const ls3=await page.evaluate(()=>localStorage.getItem('knot.topH'));
-      S.split={h0:Math.round(L0.left.h), h1:Math.round(L1.left.h), h2:Math.round(L2.left.h), h3:Math.round(L3.left.h), ls, ls3, bitmap1:bitmapOk(L1), bitmap3:bitmapOk(L3), draw1:[L1.draw.w, L1.draw.h].map(Math.round)};
-      C.splitterDrag=Math.abs((L0.left.h-L1.left.h)-90)<=6 && bitmapOk(L1) && L1.over.length===0 && +ls.topH>0.2 && +ls.topH<0.75 && ls.leftW===null && Math.abs(L2.left.h-L1.left.h)<=3 && Math.abs(L3.left.h-L0.left.h)<=2 && ls3===null && bitmapOk(L3); }
-
-    if(ONLY.includes('tap')){ await page.tap('#clear'); await T.seed(21); await T.setN('randN', 8); await page.tap('#randKnot'); await sleep(600);
+    if(ONLY.includes('tap')){ await T.go('2d'); await page.tap('#clear'); await T.seed(21); await T.setN('randN', 8); await page.tap('#randKnot'); await sleep(600);
       const X=()=>page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(); return {s:_v2.s, list:crossings.map(c=>({x:r.left+c.x*_v2.s+_v2.tx, y:r.top+c.y*_v2.s+_v2.ty, over:c.over})), det:String(knotDet), status:document.getElementById('status').textContent.slice(0,80), r:[r.left, r.top, r.right, r.bottom]}; });
       const a=await X(); const res=[]; for(const i of [0, 3, 6]){ const c=a.list[i], b0=await X(); await T.tap(c.x+8, c.y+6); await sleep(250); const b1=await X(); res.push({i, flipped:b0.list[i].over!==b1.list[i].over, others:b1.list.filter((q, j)=>j!==i && q.over!==b0.list[j].over).length}); }
       const st=(await X()).status; const b2=await X(); await T.tap(a.r[0]+6, a.r[1]+6); await sleep(250); const b3=await X(); const empty=b3.list.every((q, j)=>q.over===b2.list[j].over);   // угол поля — пусто
@@ -181,19 +228,22 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       S.nearMiss={at:nm, flipped:n0.list[nm.i].over!==n1.list[nm.i].over, others:n1.list.filter((q, j)=>j!==nm.i && q.over!==n0.list[j].over).length};
       C.tapNearMiss=nm.hit<18.5 && nm.m>24 && S.nearMiss.flipped && S.nearMiss.others===0;
       // ближайшее, а не первое по списку: уменьшенная диаграмма, пересечения на экране в ~10 px друг от друга
-      await T.seed(5); await T.setN('randN', 60); await page.tap('#randKnot'); await sleep(900);
+      await T.seed(5); await T.setN('randN', 150); await page.tap('#randKnot'); await sleep(2500);   // с 5.17 поле 2D на телефоне выше, и 60 пересечений помещаются без уменьшения — берём 150
       const nn=await page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(), s=_v2.s, L=crossings.map(c=>({x:r.left+c.x*s+_v2.tx, y:r.top+c.y*s+_v2.ty})), out=[];
         for(let i=L.length-1;i>=0 && out.length<5;i--){ if(L[i].x<r.left+6 || L[i].x>r.right-6 || L[i].y<r.top+6 || L[i].y>r.bottom-6) continue; let lower=0; for(let j=0;j<i;j++) if(Math.hypot(L[j].x-L[i].x, L[j].y-L[i].y)<20) lower++; if(lower>0) out.push({i, x:L[i].x, y:L[i].y, lower}); }
         return {n:crossings.length, s:+s.toFixed(3), list:out}; });
       const nr=[]; for(const t of nn.list){ const b0=await X(); await T.tap(t.x, t.y); await sleep(250); const b1=await X(); nr.push({i:t.i, lower:t.lower, flipped:b0.list[t.i].over!==b1.list[t.i].over, others:b1.list.filter((q, j)=>j!==t.i && q.over!==b0.list[j].over).length}); }
-      S.nearest={n:nn.n, s:nn.s, res:nr}; C.tapPicksNearest=nn.n===60 && nn.s<0.8 && nr.length>=3 && nr.every(r=>r.flipped && r.others===0);
+      S.nearest={n:nn.n, s:nn.s, res:nr}; C.tapPicksNearest=nn.n===150 && nn.s<0.8 && nr.length>=3 && nr.every(r=>r.flipped && r.others===0);
       // касание без протяжки не останавливает Physics: касаемся верёвочки вдали от пересечений (рядом с пересечением касание переключило бы проход — это правка, она счёт останавливает)
       await T.seed(9); await T.setN('randN', 40); await page.tap('#randKnot'); await sleep(900); await T.setN('msN', 1);
       const q=await page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(); let bi=0, bd=-1; for(let i=0;i<smooth.length;i+=2){ let m=Infinity; for(const c of crossings) m=Math.min(m, Math.hypot(c.x-smooth[i].x, c.y-smooth[i].y)); if(m>bd){ bd=m; bi=i; } } return {x:r.left+smooth[bi].x*_v2.s+_v2.tx, y:r.top+smooth[bi].y*_v2.s+_v2.ty, far:bd*_v2.s}; });
-      await page.tap('#play'); await sleep(500); const run0=await page.evaluate(()=>running); await T.tap(q.x, q.y); await sleep(300); const run1=await page.evaluate(()=>running), stR=await T.status();
-      await page.tap('#play'); await sleep(500); S.tapRun={run0, run1, far:Math.round(q.far), stR:stR.slice(0,60)}; C.touchDoesNotStop=q.far>24 && run0===true && run1===true; }
+      await T.go('3d'); await page.tap('#play'); await sleep(500); await T.go('2d'); const run0=await page.evaluate(()=>running); await T.tap(q.x, q.y); await sleep(300); const run1=await page.evaluate(()=>running), stR=await T.status();
+      S.tapRun={run0, run1, far:Math.round(q.far), stR:stR.slice(0,60)}; C.touchDoesNotStop=q.far>24 && run0===true && run1===true;
+      // а протяжка верёвочки — правка диаграммы: она счёт останавливает
+      const rq=await T.rect('draw'), dxq=(rq.x+rq.w/2-q.x), dyq=(rq.y+rq.h/2-q.y), dq=Math.hypot(dxq, dyq)||1; await T.drag(q.x, q.y, q.x+14*dxq/dq, q.y+14*dyq/dq, 8); await sleep(400);
+      const run2=await page.evaluate(()=>({running, st:document.getElementById('status').textContent.slice(0,40)})); S.dragRun=run2; C.dragStopsPhysics=run0===true && run2.running===false && /^edited/.test(run2.st); }
 
-    if(ONLY.includes('drag')){ await page.tap('#clear'); await T.seed(21); await T.setN('randN', 8); await page.tap('#randKnot'); await sleep(600);
+    if(ONLY.includes('drag')){ await T.go('2d'); await page.tap('#clear'); await T.seed(21); await T.setN('randN', 8); await page.tap('#randKnot'); await sleep(600);
       const pick=await page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(); let bi=0, bd=-1; for(let i=0;i<smooth.length;i+=3){ let m=Infinity; for(const c of crossings) m=Math.min(m, Math.hypot(c.x-smooth[i].x, c.y-smooth[i].y)); if(m>bd){ bd=m; bi=i; } }
         return {i:bi, far:bd*_v2.s, x:r.left+smooth[bi].x*_v2.s+_v2.tx, y:r.top+smooth[bi].y*_v2.s+_v2.ty, cx:r.left+r.width/2, cy:r.top+r.height/2, n:crossings.length, det:String(knotDet), sum:smooth.reduce((a, q)=>a+q.x+q.y, 0)}; });
       const dx=(pick.cx-pick.x), dy=(pick.cy-pick.y), d=Math.hypot(dx, dy)||1, k=14/d; await T.drag(pick.x, pick.y, pick.x+dx*k, pick.y+dy*k, 8); await sleep(400);
@@ -201,7 +251,7 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       S.drag={pick:{far:Math.round(pick.far), n:pick.n, det:pick.det}, after};
       C.dragMovesRope=pick.far>TOUCHROPE() && Math.abs(after.sum-pick.sum)>1 && /^edited/.test(after.status) && after.closed && !after.kd && after.n===pick.n && after.det===pick.det; }
 
-    if(ONLY.includes('drag')){ await page.tap('#clear'); await T.seed(13); await T.setN('randN', 150); await page.tap('#randKnot'); await sleep(2500);
+    if(ONLY.includes('drag')){ await T.go('2d'); await page.tap('#clear'); await T.seed(13); await T.setN('randN', 150); await page.tap('#randKnot'); await sleep(2500);
       const pick=await page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(); let bi=0, bd=-1; for(let i=0;i<smooth.length;i+=2){ let m=Infinity; for(const c of crossings) m=Math.min(m, Math.hypot(c.x-smooth[i].x, c.y-smooth[i].y)); if(m>bd){ bd=m; bi=i; } }
         window.__dragI=bi; return {far:bd*_v2.s, x:r.left+smooth[bi].x*_v2.s+_v2.tx, y:r.top+smooth[bi].y*_v2.s+_v2.ty, s:_v2.s, n:crossings.length, det:String(knotDet), cx:r.left+r.width/2, cy:r.top+r.height/2}; });
       const sx=(pick.x<pick.cx)? -1 : 1, sy=(pick.y<pick.cy)? -1 : 1, ex=pick.x+30*sx, ey=pick.y+20*sy;   // наружу от центра: раньше именно так вид начинал сжиматься
@@ -224,7 +274,7 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       const lo=Math.min(sHold, sEnd), hi=Math.max(sHold, sEnd), smoothOk=iUp>0 && Math.abs(sHold-sEnd)>2e-3 && mid.length>=2 && mid.every(v=>v>lo && v<hi) && mid.every((v, i)=>i===0 || Math.abs(v-sEnd)<=Math.abs(mid[i-1]-sEnd)+1e-9) && late.length>=3 && late.every(v=>Math.abs(v-sEnd)<1e-9);   // между отпусканием и концом перехода масштаб — строго между прежним и подогнанным, в конце — подогнанный
       C.dragStaysUnderFinger=pick.n===150 && pick.s<0.6 && held.kd && ss.every(v=>Math.abs(v-pick.s)<1e-3) && S.dragBig.off<=8 && /^edited/.test(after.status) && after.whole && after.n>=pick.n-4 && after.n<=pick.n+4 && smoothOk && out3.lo>=0 && out3.hi<=out3.w; }
 
-    if(ONLY.includes('zoom')){ await page.tap('#clear'); await T.seed(11); await T.setN('randN', 60); await page.tap('#randKnot'); await sleep(900); const r=await T.rect('draw'), cx=r.x+r.w/2, cy=r.y+r.h/2;
+    if(ONLY.includes('zoom')){ await T.go('2d'); await page.tap('#clear'); await T.seed(11); await T.setN('randN', 60); await page.tap('#randKnot'); await sleep(900); const r=await T.rect('draw'), cx=r.x+r.w/2, cy=r.y+r.h/2;
       const V=()=>page.evaluate(()=>({s:_v2.s, tx:_v2.tx, ty:_v2.ty, k:_uz.k, n:crossings.length, det:String(knotDet), sig:crossings.map(c=>c.over).join(''), sum:smooth.reduce((a, q)=>a+q.x+q.y, 0)}));
       const X=()=>page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(); return crossings.map(c=>({x:r.left+c.x*_v2.s+_v2.tx, y:r.top+c.y*_v2.s+_v2.ty, over:c.over, in:(c.x*_v2.s+_v2.tx>24 && c.y*_v2.s+_v2.ty>24 && c.x*_v2.s+_v2.tx<r.width-24 && c.y*_v2.s+_v2.ty<r.height-24)})); });
       const v0=await V(); await T.pinch(cx, cy, 60, 190); const v1=await V();
@@ -240,7 +290,7 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       S.zoom={s0:+v0.s.toFixed(3), s1:+v1.s.toFixed(3), k1:+v1.k.toFixed(2), taps:idx.length, hit, wrong, emptyClear:Math.round(e.d), pan:[+(v2.tx-v1b.tx).toFixed(1), +(v2.ty-v1b.ty).toFixed(1)], s3:+v3.s.toFixed(3), k3:v3.k, s4:+v4.s.toFixed(3), s5:+v5.s.toFixed(3), k5:v5.k, s6:+v6.s.toFixed(3), k7:v7.k, same:v1.sum===v0.sum && v1.sig===v0.sig && v1.n===v0.n};
       C.pinchZoom=v0.k===1 && v1.s>=1.9*v0.s && S.zoom.same && idx.length>=8 && hit===idx.length && wrong===0 && Math.abs(v2.s-v1b.s)<0.02*v1b.s && S.zoom.pan[0]>20 && S.zoom.pan[1]>10 && v3.k===1 && Math.abs(v3.s-v0.s)<1e-6 && v4.k>1.3 && e.d>=30 && v5.k===1 && Math.abs(v5.s-v0.s)<1e-6 && v6.k>1.5 && v7.k===1; await page.screenshot({path:path.join(DIR, 'phone_zoomed.png')}); }
 
-    if(ONLY.includes('draw')){ await page.tap('#clear'); await sleep(200); const r=await T.rect('draw'); const cx=r.x+r.w/2, cy=r.y+r.h/2, A=Math.min(r.w, r.h)*0.32;
+    if(ONLY.includes('draw')){ await T.go('2d'); await page.tap('#clear'); await sleep(200); const r=await T.rect('draw'); const cx=r.x+r.w/2, cy=r.y+r.h/2, A=Math.min(r.w, r.h)*0.32;
       const pt=(t)=>[cx+A*Math.sin(t), cy+A*0.8*Math.sin(2*t)];   // восьмёрка: одно самопересечение
       const N=64, T0=0.3; let p=pt(T0); await T.start(p[0], p[1], 0); await sleep(30); let midLen=0, afterSecond=0;   // старт не в точке самопересечения: иначе кривая замкнулась бы на полпути
       for(let i=1;i<=N;i++){ p=pt(T0+2*Math.PI*i/N); await T.move(p[0], p[1], 0); await sleep(12);
@@ -254,7 +304,7 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
 
     if(ONLY.includes('robust')){ const R={}; const errs0=log.pageErrors.length;
       // (а) Clear, пока палец лежит на верёвочке
-      await page.tap('#clear'); await T.seed(21); await T.setN('randN', 8); await page.tap('#randKnot'); await sleep(600);
+      await T.go('2d'); await page.tap('#clear'); await T.seed(21); await T.setN('randN', 8); await page.tap('#randKnot'); await sleep(600);
       const q=await page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(); let bi=0, bd=-1; for(let i=0;i<smooth.length;i+=3){ let m=Infinity; for(const c of crossings) m=Math.min(m, Math.hypot(c.x-smooth[i].x, c.y-smooth[i].y)); if(m>bd){ bd=m; bi=i; } } return {x:r.left+smooth[bi].x*_v2.s+_v2.tx, y:r.top+smooth[bi].y*_v2.s+_v2.ty}; });
       await T.start(q.x, q.y); await sleep(60); await page.evaluate(()=>document.getElementById('clear').onclick()); await sleep(100); for(let i=1;i<=6;i++){ await T.move(q.x+6*i, q.y+4*i); await sleep(16); } await T.end(); await sleep(300);
       R.afterClear=await page.evaluate(()=>({kd:!!_kd, tp:!!_tp, pinch:!!_pinch, drawing:!!drawing, closed:!!closedCurve}));
@@ -265,15 +315,15 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       const k1=await page.evaluate(()=>_uz.k); await T.move(cx-60, cy, 0); await sleep(60);   // второй палец убран
       await T.two('touchStart', [cx-60, cy], [cx+60, cy]); await sleep(30); for(let i=1;i<=5;i++){ await T.two('touchMove', [cx-60-6*i, cy], [cx+60+6*i, cy]); await sleep(16); } const k2=await page.evaluate(()=>_uz.k); await T.end(); await sleep(150);
       R.pinchAgain={k1:+k1.toFixed(2), k2:+k2.toFixed(2)}; await T.pinch(cx, cy, 200, 30); await sleep(100); R.fitBack=await page.evaluate(()=>_uz.k);
-      // (в) палец на виде 3D не мешает другому пальцу в поле 2D
-      const g=await T.rect('gl'), x2=await page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(), c=crossings[4]; return {x:r.left+c.x*_v2.s+_v2.tx, y:r.top+c.y*_v2.s+_v2.ty, over:c.over}; });
+      // (в) палец, лежащий в другом месте экрана (на панели кнопок), не мешает другому пальцу править диаграмму
+      const g=await T.rect('editorTitle'), x2=await page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(), c=crossings[4]; return {x:r.left+c.x*_v2.s+_v2.tx, y:r.top+c.y*_v2.s+_v2.ty, over:c.over}; });
       await T.cdp.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[{x:g.x+g.w/2, y:g.y+g.h/2, id:0}]}); await sleep(60);
       await T.cdp.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[{x:g.x+g.w/2, y:g.y+g.h/2, id:0}, {x:x2.x, y:x2.y, id:1}]}); await sleep(60);
       await T.cdp.send('Input.dispatchTouchEvent', {type:'touchMove', touchPoints:[{x:g.x+g.w/2, y:g.y+g.h/2, id:0}]}); await sleep(120); await T.end(); await sleep(250);
       R.restingFinger=await page.evaluate((o)=>crossings[4].over!==o, x2.over); R.errors=log.pageErrors.slice(errs0);
       S.robust=R; C.touchStateSurvives=!R.afterClear.kd && !R.afterClear.tp && !R.afterClear.pinch && !R.afterClear.drawing && R.alive.n===30 && R.alive.flipped && R.pinchAgain.k1>1.3 && R.pinchAgain.k2>R.pinchAgain.k1*1.2 && R.fitBack===1 && R.restingFinger && R.errors.length===0; }
 
-    if(ONLY.includes('robust')){   // поле 2D меняет размер без события окна: панель кнопок стала выше
+    if(ONLY.includes('robust')){ await T.go('2d');   // поле 2D меняет размер без события окна: панель кнопок стала выше
       const bm=()=>page.evaluate(()=>{ const c=document.getElementById('draw'), r=c.getBoundingClientRect(), d=window.devicePixelRatio||1; return {w:c.width, h:c.height, cw:Math.floor(r.width*d), ch:Math.floor(r.height*d), rh:Math.round(r.height)}; });
       const f0=await bm(); await page.evaluate(()=>{ document.querySelector('#left .topbar').style.paddingBottom='46px'; }); await sleep(500); const f1=await bm();
       await page.evaluate(()=>{ document.querySelector('#left .topbar').style.paddingBottom=''; }); await sleep(500); const f2=await bm();
@@ -281,34 +331,57 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       C.canvasFollowsField=eq(f0) && f1.rh<=f0.rh-30 && eq(f1) && f2.rh===f0.rh && eq(f2); }
 
     if(ONLY.includes('robust')){ const Z={}; const vv=()=>page.evaluate(()=>({s:+(window.visualViewport? visualViewport.scale : 1).toFixed(3), x:Math.round(window.visualViewport? visualViewport.offsetLeft : 0), y:Math.round(window.visualViewport? visualViewport.offsetTop : 0), st:document.scrollingElement.scrollTop, sl:document.scrollingElement.scrollLeft}));
-      const spots={leftBar:await T.rect('editorTitle'), rightBar:await T.rect('thickChip'), pill:await T.rect('statusPill')};
+      await T.go('2d'); const spots={leftBar:await T.rect('editorTitle'), tabs:await T.rect('tabs'), pill:await T.rect('statusPill')};
       for(const k of Object.keys(spots)){ const r=spots[k], cx=r.x+r.w/2, cy=r.y+r.h/2; await T.pinch(cx, cy, 30, 150); await sleep(250); Z[k]=await vv(); await T.pinch(cx, cy, 150, 30); await sleep(150); }
-      S.pageZoom=Z; C.pageNotZoomed=Object.keys(Z).every(k=>Z[k].s===1 && Z[k].x===0 && Z[k].y===0 && Z[k].st===0 && Z[k].sl===0); }
+      await T.go('3d'); { const r=await T.rect('thickChip'), cx=r.x+r.w/2, cy=r.y+r.h/2; await T.pinch(cx, cy, 30, 150); await sleep(250); Z.rightBar=await vv(); await T.pinch(cx, cy, 150, 30); await sleep(150); } await T.go('2d');
+      S.pageZoom=Z; C.pageNotZoomed=Object.keys(Z).length===4 && Object.keys(Z).every(k=>Z[k].s===1 && Z[k].x===0 && Z[k].y===0 && Z[k].st===0 && Z[k].sl===0); }
 
-    if(ONLY.includes('rotate')){ await page.tap('#clear'); await T.seed(4); await T.setN('randN', 30); await page.tap('#randKnot'); await sleep(700); const n0=await page.evaluate(()=>crossings.length), L0=await layoutOf(page);
+    if(ONLY.includes('rotate')){ await T.go('2d'); await page.tap('#clear'); await T.seed(4); await T.setN('randN', 30); await page.tap('#randKnot'); await sleep(700); const n0=await page.evaluate(()=>crossings.length), L0=await layoutOf(page);
       await page.setViewportSize({width:812, height:375}); await sleep(700); const L1=await layoutOf(page), n1=await page.evaluate(()=>crossings.length); await page.screenshot({path:path.join(DIR, 'phone_side.png')});
-      await page.setViewportSize({width:375, height:812}); await sleep(700); const L2=await layoutOf(page), n2=await page.evaluate(()=>crossings.length);
+      await T.go('3d'); const L1b=await layoutOf(page); await page.screenshot({path:path.join(DIR, 'phone_side_3d.png')});
+      await page.setViewportSize({width:375, height:812}); await sleep(700); const L2=await layoutOf(page), n2=await page.evaluate(()=>crossings.length); await T.go('2d'); const L3=await layoutOf(page);
       const whole=await page.evaluate(()=>{ fitView(); const w=document.getElementById('draw').clientWidth, h=document.getElementById('draw').clientHeight; let ok=true; for(const q of smooth){ const x=q.x*_v2.s+_v2.tx, y=q.y*_v2.s+_v2.ty; if(x<0 || y<0 || x>w || y>h) ok=false; } return ok; });
-      S.rotate={n:[n0, n1, n2], dirs:[L0.dir, L1.dir, L2.dir], side:{left:[L1.left.w, L1.left.h].map(Math.round), right:[L1.right.x, L1.right.w].map(Math.round), over:L1.over}, bitmaps:[bitmapOk(L0), bitmapOk(L1), bitmapOk(L2)], whole};
-      C.rotation=n0===30 && n1===30 && n2===30 && L0.dir==='column' && L1.dir==='row' && L2.dir==='column' && L1.left.b>L1.right.y && L1.right.x>L1.left.x+100 && L1.over.length===0 && bitmapOk(L1) && bitmapOk(L2) && L2.over.length===0 && whole && Math.abs(L2.left.h-L0.left.h)<=2; }
+      // на боку: табы слева в верхней строке, панель кнопок страницы — в той же строке правее, поле — всё остальное
+      const side=(L, bar)=>L.paged && L.land && L.tabs.x>=0 && L.tabs.y<=8 && L.tabs.w<=140 && bar.x>=L.tabs.r && Math.abs(bar.y-L.tabs.y)<=2 && L.over.length===0 && bitmapOk(L);
+      S.rotate={n:[n0, n1, n2], modes:[L0, L1, L1b, L2, L3].map(L=>(L.paged? 'paged' : 'wide')+(L.land? '+land' : '')+':'+L.page), sideTabs:[L1.tabs.x, L1.tabs.y, L1.tabs.w, L1.tabs.h].map(Math.round), sideBar:[L1.barL.x, L1.barL.y, L1.barL.w, L1.barL.h].map(Math.round), sideDraw:[L1.draw.w, L1.draw.h].map(Math.round), sideGl:[L1b.gl.w, L1b.gl.h].map(Math.round), over:L1.over.concat(L1b.over, L2.over), whole};
+      C.rotation=n0===30 && n1===30 && n2===30 && L0.paged && !L0.land && L0.page==='2d' && side(L1, L1.barL) && L1.page==='2d' && pageOk(L1, 812, '2d') && L1.draw.h>=280 && side(L1b, L1b.barR) && pageOk(L1b, 812, '3d') && L1b.gl.h>=280 &&
+        L2.paged && !L2.land && L2.page==='3d' && pageOk(L2, 375, '3d') && bitmapOk(L2) && pageOk(L3, 375, '2d') && bitmapOk(L3) && whole && Math.abs(L3.draw.h-L0.draw.h)<=2; }
     await T.ctx.close();
 
     // ---------- (3) настольный вид не тронут ----------
     if(ONLY.includes('desktop')){ const rows=[]; for(const [w, h] of [[1280,800],[1920,1080],[601,900]]){ const D=await open(w, h, false); const L=await layoutOf(D.page);
-        rows.push({vp:w+'x'+h, dir:L.dir, leftW:Math.round(L.left.w), rightX:Math.round(L.right.x), bar:L.bar, chipH:L.chipH, playH:Math.round(L.play.h), numFont:L.numFont, splitW:Math.round(L.splitter.w), over:L.over.length, bitmap:bitmapOk(L)}); if(w===1280) await D.page.screenshot({path:path.join(DIR, 'desktop_1280.png')}); await D.ctx.close(); }
+        rows.push({vp:w+'x'+h, dir:L.dir, paged:L.paged, tabsW:Math.round(L.tabs.w), both:L.shown.clear && L.shown.play && L.shown.draw && L.shown.gl, pillInGl:L.statusPill.x>=L.gl.x && L.statusPill.b<=L.gl.b+0.5 && L.statusPill.y>=L.gl.y, glHidden:L.glHidden, leftW:Math.round(L.left.w), rightX:Math.round(L.right.x), bar:L.bar, chipH:L.chipH, playH:Math.round(L.play.h), numFont:L.numFont, splitW:Math.round(L.splitter.w), over:L.over.length, bitmap:bitmapOk(L)}); if(w===1280) await D.page.screenshot({path:path.join(DIR, 'desktop_1280.png')}); await D.ctx.close(); }
       S.desktop=rows;
-      C.desktopUntouched=rows.every(r=>r.dir==='row' && r.bar.radius==='999px' && r.bar.minH==='52px' && r.chipH===32 && r.playH===32 && r.numFont==='12px' && r.splitW===7 && r.bitmap) && Math.abs(rows[0].leftW-Math.round(0.46*1280))<=1 && Math.abs(rows[1].leftW-Math.round(0.46*1920))<=1 && rows[2].leftW>=240 && rows[0].over===0 && rows[1].over===0; }
+      C.desktopUntouched=rows.every(r=>r.dir==='row' && !r.paged && r.tabsW===0 && r.both && r.pillInGl && r.glHidden===false && r.bar.radius==='999px' && r.bar.minH==='52px' && r.chipH===32 && r.playH===32 && r.numFont==='12px' && r.splitW===7 && r.bitmap) && Math.abs(rows[0].leftW-Math.round(0.46*1280))<=1 && Math.abs(rows[1].leftW-Math.round(0.46*1920))<=1 && rows[2].leftW>=240 && rows[0].over===0 && rows[1].over===0; }
 
     if(ONLY.includes('desktop')){ const D=await open(1000, 800, false); const w0=await D.page.evaluate(()=>window.__setLeftW(600)); const a0=await D.page.evaluate(()=>({left:Math.round(document.getElementById('left').getBoundingClientRect().width), ls:localStorage.getItem('knot.leftW')}));
-      const seq=[]; for(const w of [640, 601, 560, 601, 640, 1000]){ await D.page.setViewportSize({width:w, height:800}); await sleep(350); seq.push(await D.page.evaluate(()=>({w:innerWidth, dir:getComputedStyle(document.getElementById('app')).flexDirection, left:Math.round(document.getElementById('left').getBoundingClientRect().width), ls:localStorage.getItem('knot.leftW')}))); }
+      const seq=[]; for(const w of [640, 601, 560, 601, 640, 1000]){ await D.page.setViewportSize({width:w, height:800}); await sleep(350); seq.push(await D.page.evaluate(()=>({w:innerWidth, paged:window.__paged(), left:Math.round(document.getElementById('left').getBoundingClientRect().width), ls:localStorage.getItem('knot.leftW')}))); }
       await D.page.reload(); await D.page.waitForFunction(()=>typeof randomKnot==='function' && !!document.getElementById('gl'), null, {timeout:60000}); await sleep(400); const a1=await D.page.evaluate(()=>({left:Math.round(document.getElementById('left').getBoundingClientRect().width), ls:localStorage.getItem('knot.leftW')}));
       S.leftW={w0, a0, seq, a1}; await D.page.evaluate(()=>{ try{ localStorage.removeItem('knot.leftW'); }catch(e){} }); await D.ctx.close();
-      C.leftWidthKept=w0===600 && a0.left===600 && a0.ls==='600' && seq[2].dir==='column' && seq.every(q=>q.ls==='600') && seq[5].dir==='row' && seq[5].left===600 && a1.left===600 && a1.ls==='600'; }
+      C.leftWidthKept=w0===600 && a0.left===600 && a0.ls==='600' && seq[2].paged===true && seq.every(q=>q.ls==='600') && seq[5].paged===false && seq[5].left===600 && a1.left===600 && a1.ls==='600'; }
 
-    if(ONLY.includes('split')){ const E=await open(320, 568, true); await E.seed(5); await E.setN('randN', 12); await E.page.tap('#randKnot'); await sleep(500); const m=async()=>{ const L=await layoutOf(E.page); return {left:Math.round(L.left.h), draw:Math.round(L.draw.h), gl:Math.round(L.gl.h), pillB:Math.round(L.statusPill.b), vh:L.vh, over:L.over, play:inside(L.play, L), clear:inside(L.clear, L), bitmap:bitmapOk(L)}; };
-      const sp=await E.rect('splitter'); await E.drag(sp.x+sp.w/2, sp.y+sp.h/2, sp.x+sp.w/2, 560, 10); await sleep(400); const lo=await m(); const sp2=await E.rect('splitter'); await E.drag(sp2.x+sp2.w/2, sp2.y+sp2.h/2, sp2.x+sp2.w/2, 4, 10); await sleep(400); const hi=await m();
-      await E.page.evaluate(()=>{ try{ localStorage.removeItem('knot.topH'); }catch(e){} }); await E.ctx.close(); S.splitExtremes={down:lo, up:hi};
-      C.splitExtremes=[lo, hi].every(q=>q.gl>=100 && q.draw>=80 && q.pillB<=q.vh && q.over.length===0 && q.play && q.clear && q.bitmap) && lo.left>hi.left+100; }
+    // ---------- окна двадцати попыток помещаются в поле 3D и на самом маленьком экране, в обоих положениях ----------
+    if(ONLY.includes('fit')){ const F={};
+      for(const [w, h] of [[320,568],[568,320]]){ const E=await open(w, h, true); await E.seed(3); await E.page.evaluate(()=>{ let t=0; do{ randomKnot(5); }while(isUnknot && t++<40); }); await sleep(400); await E.go('3d'); await E.setN('msN', 20); await E.page.tap('#play'); const done=await E.waitDone(420000); await sleep(700);
+        F[w+'x'+h]=await E.page.evaluate((done)=>{ const g=document.getElementById('gl').getBoundingClientRect(), d=document.getElementById('msDock').getBoundingClientRect(), ws=[...document.querySelectorAll('.msWin')].map(e=>e.getBoundingClientRect());
+          const cut=ws.filter(b=>b.left<d.left-0.5 || b.right>d.right+0.5 || b.top<d.top-0.5 || b.bottom>d.bottom+0.5 || b.bottom>g.bottom+0.5).length, caps=[...document.querySelectorAll('.msWin .msE')].map(e=>e.scrollWidth-e.clientWidth);
+          return {done, n:ws.length, cut, rows:new Set(ws.map(b=>Math.round(b.top))).size, tile:ws.length? [Math.round(ws[0].width), Math.round(ws[0].height)] : null, gl:[Math.round(g.width), Math.round(g.height)], free:Math.round(g.bottom-Math.max(...ws.map(b=>b.bottom))), capCut:caps.filter(v=>v>1).length}; }, done);
+        await E.page.screenshot({path:path.join(DIR, 'phone_tries20_'+w+'x'+h+'.png')}); await E.ctx.close(); }
+      S.fit=F; C.triesFit=Object.values(F).every(q=>q.done && q.n===20 && q.cut===0 && q.tile[0]>=48 && q.tile[1]>=56) && F['320x568'].capCut<=2; }   // подписи: число Ê видно (у лучшего окна может не поместиться слово Min); на экране 568×320 двадцать окон стоят по десять в ряд, подписи там обрезаны
+
+    // ---------- безопасная зона экрана: содержимое не заходит под Dynamic Island и полоску Home ----------
+    if(ONLY.includes('safe')){ const Sf={}; const meta=fs.readFileSync(SRC, 'utf8').match(/<meta name="viewport"[^>]*>/); Sf.meta=meta? meta[0] : '';
+      const probe=async(w, h, ins)=>{ const E=await open(w, h, true); let how='env';
+        try{ await E.cdp.send('Emulation.setSafeAreaInsetsOverride', {insets:{top:ins[0], right:ins[1], bottom:ins[2], left:ins[3]}}); await sleep(400); }   // настоящие env(safe-area-inset-*): Chromium умеет их подменять
+        catch(e){ how='vars'; await E.page.evaluate((ins)=>{ const r=document.documentElement.style; r.setProperty('--sat', ins[0]+'px'); r.setProperty('--sar', ins[1]+'px'); r.setProperty('--sab', ins[2]+'px'); r.setProperty('--sal', ins[3]+'px'); window.dispatchEvent(new Event('resize')); }, ins); }   // иначе отступы подставляются в переменные страницы
+        await E.seed(5); await E.setN('randN', 12); await E.page.tap('#randKnot'); await sleep(500); const L=await layoutOf(E.page); await E.go('3d'); const L3=await layoutOf(E.page);
+        const env=await E.page.evaluate(()=>{ const d=document.createElement('div'); d.style.cssText='position:fixed;top:0;left:0;width:env(safe-area-inset-left, 7px);height:env(safe-area-inset-top, 7px)'; document.body.appendChild(d); const b=d.getBoundingClientRect(); d.remove(); return [b.width, b.height]; });   // [слева, сверху]
+        const box=[ins[3], ins[0], w-ins[1], h-ins[2]], inBox=(r)=>r.x>=box[0]-0.5 && r.y>=box[1]-0.5 && r.r<=box[2]+0.5 && r.b<=box[3]+0.5;
+        const ids=['tabs','statusPill','draw','clear','imgLoad'], ids3=['tabs','statusPill','gl','play','stir','zone'];
+        const o={how, paged:L.paged, land:L.land, env, out2:ids.filter(id=>!inBox(L[id])), out3:ids3.filter(id=>!inBox(L3[id])), bitmap:bitmapOk(L) && bitmapOk(L3), draw:[L.draw.w, L.draw.h].map(Math.round), tabs:[L.tabs.x, L.tabs.y].map(Math.round), pillB:Math.round(L.statusPill.b), p2:pageOk(L, w, '2d'), p3:pageOk(L3, w, '3d')}; await E.ctx.close(); return o; };
+      Sf.portrait=await probe(393, 852, [59, 0, 34, 0]); Sf.side=await probe(852, 393, [0, 59, 21, 59]); S.safe=Sf;
+      const good=(q)=>q.paged && q.out2.length===0 && q.out3.length===0 && q.bitmap && q.p2 && q.p3;
+      C.safeArea=/viewport-fit=cover/.test(Sf.meta) && good(Sf.portrait) && !Sf.portrait.land && Sf.portrait.tabs[1]>=59 && Sf.portrait.pillB<=852-34 && Sf.portrait.draw[1]>=500 && good(Sf.side) && Sf.side.land && Sf.side.tabs[0]>=59 && Sf.side.draw[0]>=852-118-12 && Sf.side.pillB<=393-21; }
 
     if(ONLY.includes('desktop')){ const D=await open(1280, 800, false); await D.seed(7); await D.setN('randN', 30); await D.page.click('#randKnot'); await sleep(700);
       const g=await D.page.evaluate(()=>{ const r=document.getElementById('draw').getBoundingClientRect(); let bi=0; for(let i=0;i<smooth.length;i++) if(smooth[i].x>smooth[bi].x) bi=i; window.__dragI=bi; ZOOM2D.tween=2000;
@@ -320,11 +393,12 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       C.mouseDragEases=iUp>0 && Math.abs(hold-end)>10 && Math.abs(after[0]-hold)<Math.abs(hold-end)*0.35 && between.length>=2 && S.mouseDrag.off<=3 && /^edited/.test(S.mouseDrag.status); }
 
     // ---------- (4) телефон на боку ----------
-    if(ONLY.includes('side')){ const D=await open(812, 375, true); await D.seed(5); await D.setN('randN', 12); await D.page.tap('#randKnot'); await sleep(500); const L=await layoutOf(D.page);
-      S.side={dir:L.dir, left:[L.left.w, L.left.h].map(Math.round), right:[L.right.x, L.right.w].map(Math.round), heights:[Math.min(...L.heights), Math.max(...L.heights)], fonts:L.fonts, over:L.over, controls:['clear','randKnot','randN','imgLoad','play','stir','msN','thick','zone'].filter(id=>!inside(L[id], L)), bitmap:bitmapOk(L), gl:[L.gl.w, L.gl.h].map(Math.round)};
-      await D.ctx.close(); const D2=await open(568, 320, true); await D2.seed(5); await D2.setN('randN', 12); await D2.page.tap('#randKnot'); await sleep(500); const L2=await layoutOf(D2.page); await D2.page.screenshot({path:path.join(DIR, 'phone_side_small.png')}); await D2.ctx.close();
-      S.sideSmall={dir:L2.dir, left:[L2.left.w, L2.left.h].map(Math.round), right:[L2.right.x, L2.right.w].map(Math.round), draw:[L2.draw.w, L2.draw.h].map(Math.round), gl:[L2.gl.w, L2.gl.h].map(Math.round), over:L2.over, controls:['clear','randKnot','randN','imgLoad','play','stir','msN','thick','zone'].filter(id=>!inside(L2[id], L2))};
-      C.sideTouch=L.dir==='row' && L.right.x>L.left.x+200 && S.side.heights[0]>=36 && L.fonts.every(f=>f>=16) && S.side.controls.length===0 && L.over.length===0 && bitmapOk(L) && L.gl.h>=180 && L2.dir==='row' && S.sideSmall.controls.length===0 && L2.over.length===0 && L2.gl.h>=110 && L2.draw.h>=150 && bitmapOk(L2); }
+    if(ONLY.includes('side')){ const one=async(w, h, shot)=>{ const D=await open(w, h, true); await D.seed(5); await D.setN('randN', 12); await D.page.tap('#randKnot'); await sleep(500); const L=await layoutOf(D.page); if(shot) await D.page.screenshot({path:path.join(DIR, shot)}); await D.go('3d'); const L3=await layoutOf(D.page); await D.ctx.close();
+        return {paged:L.paged, land:L.land, tabs:[L.tabs.x, L.tabs.y, L.tabs.w, L.tabs.h].map(Math.round), barL:[L.barL.x, L.barL.y, L.barL.h].map(Math.round), barR:[L3.barR.x, L3.barR.y, L3.barR.h].map(Math.round), draw:[L.draw.w, L.draw.h].map(Math.round), gl:[L3.gl.w, L3.gl.h].map(Math.round), heights:[Math.min(...L.heights), Math.max(...L.heights)], fonts:L.fonts, over:L.over.concat(L3.over),
+          p2:pageOk(L, w, '2d'), p3:pageOk(L3, w, '3d'), bitmap:bitmapOk(L) && bitmapOk(L3), row:L.barL.x>=L.tabs.r && Math.abs(L.barL.y-L.tabs.y)<=2 && L3.barR.x>=L3.tabs.r, pillOver:L3.statusPill.b<=L3.gl.b+0.5 && L3.statusPill.y>=L3.gl.y && L3.statusPill.x>=L3.gl.x}; };
+      S.side=await one(812, 375); S.sideSmall=await one(568, 320, 'phone_side_small.png');
+      const ok=(q, hMin)=>q.paged && q.land && q.p2 && q.p3 && q.row && q.pillOver && q.heights[0]>=36 && q.fonts.every(f=>f>=16) && q.bitmap && q.draw[1]>=hMin && q.gl[1]>=hMin && q.tabs[2]<=140;   // табы — в одной строке с панелью кнопок, статус — поверх поля
+      C.sideTouch=ok(S.side, 280) && S.side.barL[2]<=50 && S.side.barR[2]<=50 && ok(S.sideSmall, 180); }
 
     // ---------- (5) загрузка картинки с телефона ----------
     if(ONLY.includes('upload')){ const PNG=require(path.join(NM, 'pngjs')).PNG, jpeg=require(path.join(NM, 'jpeg-js'));
@@ -341,7 +415,7 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
         U.m0=(await M()).vis; await A.page.tap('#imgLoad'); await sleep(300); const m1=await M(); U.menu={vis:m1.vis, items:m1.items.map(i=>i.t), inside:m1.items.every(i=>i.x>=0 && i.r<=m1.vw && i.y>=0 && i.b<=m1.vh), h:Math.min(...m1.items.map(i=>i.h))}; await A.page.screenshot({path:path.join(DIR, 'phone_upload_menu.png')});
         const d=await A.rect('draw'); await A.tap(d.x+d.w/2, d.y+d.h/2); await sleep(300); U.closedByTapOutside=!(await M()).vis;
         await A.page.tap('#imgLoad'); await sleep(250); const c1=await choose(A, '#imgFromPhotos', fPng); U.photos={acc:c1.acc, id:c1.id, st:(await loaded(A)).slice(0,60), d:await diagram(A), menuAfter:(await M()).vis};
-        await A.setN('msN', 1); await A.page.tap('#play'); U.physics=await A.waitDone(120000); U.stP=(await A.status()).slice(0,40); U.detP=await A.page.evaluate(()=>_detRobust(3));
+        await A.go('3d'); await A.setN('msN', 1); await A.page.tap('#play'); U.physics=await A.waitDone(120000); U.stP=(await A.status()).slice(0,40); U.detP=await A.page.evaluate(()=>_detRobust(3)); await A.go('2d');
         await A.page.tap('#imgLoad'); await sleep(250); const c2=await choose(A, '#imgFromFiles', fSide); U.files={acc:c2.acc, id:c2.id, st:(await loaded(A)).slice(0,60), d:await diagram(A)};
         dialogs.length=0; await A.page.tap('#imgLoad'); await sleep(250); await choose(A, '#imgFromFiles', fPdf); await sleep(700); U.pdf=dialogs.join(' | ').slice(0,120);
         dialogs.length=0; await A.page.tap('#imgLoad'); await sleep(250); await choose(A, '#imgFromFiles', fHeic); await sleep(1200); U.heic=dialogs.join(' | ').slice(0,160); U.after=await diagram(A);
@@ -359,7 +433,7 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
   }catch(e){ out.error=String(e && e.stack || e).slice(0,600); }
   C.noErrors=log.pageErrors.length===0 && log.console.length===0 && dialogs.length===0;   // и ни одного окна сообщений, которого сценарий не ждал («Program error: …»)
   out.dialogs=dialogs.slice(0,5);
-  out.errors=log; out.nChecks=Object.keys(C).length; out.ok=!out.error && Object.keys(C).length>=(process.env.BPH_ONLY? 2 : 26) && Object.keys(C).every(k=>C[k]===true); out.failed=Object.keys(C).filter(k=>C[k]!==true);
+  out.errors=log; out.nChecks=Object.keys(C).length; out.ok=!out.error && Object.keys(C).length>=(process.env.BPH_ONLY? 2 : 29) && Object.keys(C).every(k=>C[k]===true); out.failed=Object.keys(C).filter(k=>C[k]!==true);
   await browser.close(); console.log(JSON.stringify(out, null, 1));
   function TOUCHROPE(){ return 22; }   // протяжка начинается дальше зоны пересечений (TOUCH.cross страницы)
 })();
