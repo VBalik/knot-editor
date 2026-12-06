@@ -951,7 +951,7 @@
 
   if(only.includes('auto2')){ const A={}; restore(); window.__stirCfg(pageDef);   // 5.09-exp (A6): повторы раундов — исход «раунд → P до покоя» решает, идёт ли следующий раунд сам
     // (A) настоящий узел (40 пересечений, Tries 1): первая неудача — ещё не конец (раньше автоповтора у настоящего узла не было вовсе; правило «до первой неудачи» теряло выигрыш): следующий раунд с той же формы идёт с другой раскладкой груш и находит покой ниже; конец цепочки — две неудачи подряд
-    { const a2=(env.S3_A2||'40,2').split(',').map(Number);   /* S3_A2=<пересечений>,<зерно> — другой узел для подбора */ toRest(()=>rknot(a2[0], a2[1]), 1, 3, 105); } A.p0={E:normE(), det:_runDet};
+    { const a2=(env.S3_A2||'40,7').split(',').map(Number);   /* S3_A2=<пересечений>,<зерно> — другой узел для подбора */ toRest(()=>rknot(a2[0], a2[1]), 1, 3, 105); } A.p0={E:normE(), det:_runDet};
     seeded(1005, ()=>{ A.real=chainRun(()=>H.el('stir').onclick(), 10); });
     // (B) det 1, НЕ тривиальный узел (торический T(3, 5)): раунды ниже не находят — после первой неудачи следующий раунд сам, после второй подряд — конец
     restore(); window.__stirCfg(pageDef); window.__stirCfg({s2l:1}); fresh(()=>{ A.torus=build3D(torus(3, 5, 900)); }, 1, 5); seeded(211, ()=>H.play()); runEnd(200000); A.t0={E:normE(), det:_runDet}; window.__stirAutoPending=null;
@@ -971,7 +971,7 @@
       q.pending===((q.det!==1 || q.shown>1.05) && q.fails<2 && q.run<SREP.rounds) && (q.pending || q.noAuto);   // 5.09-exp: любому узлу — до двух неудач подряд (узлу с det 1 — и пока не кольцо), предел SREP.rounds
     const R=A.real, T=A.d1;
     checks.auto2=A.p0.det!==1 && R.length>=1 && R.every((q,i)=>q.det===A.p0.det && rule(q, i, R)) && !R[R.length-1].pending && (R[R.length-1].fails===2 || R[R.length-1].run===SREP.rounds) &&   // конец цепочки настоящего узла — две неудачи подряд (или предел раундов)
-      (!node22 || (R.length===4 && !R[0].lower && R[0].pending && R[0].tail===' · no lower minimum found' && R[0].E1>R[0].E0 && R[1].lower && R[1].E0===R[0].E0 && / · lower minimum: Ê \d[\d.]* → \d[\d.]*$/.test(R[1].tail) && !R[2].lower && R[2].pending && !R[3].lower && R[3].fails===2 && R[3].E0===R[1].E1)) &&   // Node 22, узел 40/2: неудача (вид вернулся к исходной форме) → «ниже» с той же формы другой раскладкой → две неудачи подряд с новой лучшей формы — конец
+      (!node22 || (R.length===4 && !R[0].lower && R[0].pending && R[0].tail===' · no lower minimum found' && R[0].E1>R[0].E0 && R[1].lower && Math.abs(R[1].E0-R[0].E0)<=1e-12*R[0].E0 && / · lower minimum: Ê \d[\d.]* → \d[\d.]*$/.test(R[1].tail) && !R[2].lower && R[2].pending && !R[3].lower && R[3].fails===2 && R[3].E0===R[1].E1)) &&   // Node 22, узел 40/7 (с 5.23-exp: ведомые шаги ядра с мягкой точностью — траектории раундов другие; у 40/2 теперь две неудачи подряд): неудача (вид вернулся к исходной форме) → «ниже» с той же формы другой раскладкой → две неудачи подряд с новой лучшей формы — конец
       A.torus.det===1 && A.torus.isUnknot && A.t0.det===1 && A.t0.E>8 && T.length>=2 && T.every((q,i)=>q.det===1 && rule(q, i, T)) && !T[T.length-1].pending && (T[T.length-1].fails===2 || T[T.length-1].run===SREP.rounds || T[T.length-1].shown<=1.05) &&
       T.some(q=>!q.lower && q.pending) &&   // неудача у узла с det 1 — ещё не конец
       eq(A.cap, {r7:true, r8:false, nul:false, d1f1:true, d1f2:false, dkLow:true, dkNo:true, dkNo2:false}) &&

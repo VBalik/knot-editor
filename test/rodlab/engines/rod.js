@@ -78,7 +78,8 @@ const makeRod = (function () {
     denseDrift: 0.03,   // … columns are recomputed after the vertices moved by this much (in L0), or
     denseSlow: 14,      // … when a face needed more CG iterations than this with lagged columns
     denseIts: 20,       // … switched on when the cluster-preconditioned step costs more than max(denseIts, active rows + 12) solves
-    denseProbe: 24      // … and the cluster mode is tried again after this many dense steps
+    denseProbe: 24,     // … and the cluster mode is tried again after this many dense steps
+    drvLoose: true      // driven steps (external force): pcgRelSwell and no gap gate (5.23: −28 % per step under pears)
   };
 
   // Math.hypot of three finite numbers as V8 computes it (scaled by the largest, Kahan sum), without its per-call allocation
@@ -1855,8 +1856,8 @@ const makeRod = (function () {
       // implicit step is feasible for the linearised constraints and still decreases the quadratic model), one below it is
       // accepted if it is not far below (τ is corrected for the next step). Constraint-driven steps (swelling, edge
       // equalisation) search τ until |Δ|∞ ∈ [bandLo, bandHi]·δ as their targets are tied to the full step.
-      pcgRelNow = growing || settling ? o.pcgRelSwell : o.pcgRel;   // constraint-driven steps need less
-      const gapTol = growing || settling ? 0 : o.pcgGap;
+      pcgRelNow = growing || settling || (driven && o.drvLoose) ? o.pcgRelSwell : o.pcgRel;   // constraint-driven steps need less
+      const gapTol = growing || settling || (driven && o.drvLoose) ? 0 : o.pcgGap;
       // τ is kept below half of the smallest value at which the operator was found indefinite (compressed rod held by
       // contacts: the geometric stiffness of the edge multipliers is negative); that bound is probed upwards slowly
       // … and below the bound of the oscillation guard (tauOsc). The guard and the gain-ratio rule act only in the free
