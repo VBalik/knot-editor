@@ -68,6 +68,7 @@
       const ev=Array.from(jacobiEig([[a/N,b/N,d/N],[b/N,e/N,f/N],[d/N,f/N,g/N]]).vals).sort((p,q)=>p-q); return {rad:+((mx-mn)/R).toFixed(4), flat:+(Math.sqrt(Math.max(0,ev[0]))/R).toFixed(4), E:isFinite(_ePrev)? +(+_ePrev).toPrecision(4) : null}; };
     if(process.env.HK_START){ H.play(); if(H.running()) H.play(); const S0=JSON.parse(fs.readFileSync(process.env.HK_START,'utf8'));   // продолжить с сохранённой 3D-формы (HK_SAVE прежнего прогона)
       _setVertsFrom(S0.verts.map(v=>new THREE.Vector3(v[0],v[1],v[2]))); recenter(); _fromLift=true; _liftFromDiagram=false; out.startedFrom=process.env.HK_START; }
+    if(process.env.HK_COARSE && window.__coarseCfg) out.coarse=window.__coarseCfg(JSON.parse(process.env.HK_COARSE));   // 5.22-exp: меньше вершин перед раундом Stir ({"on":false} — выключить; per, gain, min)
     if(process.env.HK_LIFTMULT) window.__liftMaxMult=+process.env.HK_LIFTMULT;   // стенд: предел роста числа вершин лифта (1 — без повторов)
     if(process.env.HK_STIRCFG && window.__stirCfg) out.stirCfg=window.__stirCfg(JSON.parse(process.env.HK_STIRCFG));
     if(process.env.HK_PROBE && window.__probeCfg) out.probeCfg=window.__probeCfg(JSON.parse(process.env.HK_PROBE));   // 5.07-exp: правила проб Physics внутри раунда Stir 2 (PROBE: on, drop, off, goX, goFall, stale, goXd, staleLoose…)
@@ -77,7 +78,7 @@
     if(process.env.HK_LIFTDUMP){ fs.writeFileSync(process.env.HK_LIFTDUMP, JSON.stringify({name:J.name, N, L0, liftCheck:out.liftCheck, smooth:smooth.map(p=>[p.x,p.y]), crossings:crossings.map(c=>({x:c.x,y:c.y,sA:c.sA,sB:c.sB,over:c.over})), verts:verts.map(v=>[v.x,v.y,v.z])})); }
     for(let attempt=0; attempt<=NSTIR; attempt++){
       let st=0, o=null; const tA=Date.now(), sc0=stepCounter; while(true){ o=H.step(200); st+=200; if(!o.running || st>=BUD) break; }
-      const r=roundness(); out.tries.push({at:attempt, steps:st, settled:!o.running, rad:r.rad, flat:r.flat, E:r.E, det3d:_detRobust(3), stepsP:stepCounter, sec:+((Date.now()-tA)/1000).toFixed(1), reason:(typeof window.__knotRod==='function'? window.__knotRod().endReason : undefined), Efull:(typeof normE==='function'? +normE().toFixed(5) : undefined)});
+      const r=roundness(); out.tries.push({at:attempt, steps:st, settled:!o.running, rad:r.rad, flat:r.flat, E:r.E, det3d:_detRobust(3), stepsP:stepCounter, N, sec:+((Date.now()-tA)/1000).toFixed(1), reason:(typeof window.__knotRod==='function'? window.__knotRod().endReason : undefined), Efull:(typeof normE==='function'? +normE().toFixed(5) : undefined)});
       if(attempt>0 && typeof _stirNote==='string' && _stirNote) out.tries[out.tries.length-1].stir=_stirNote.replace(/^ · /,'');   // 5.01-exp: что сделал раунд S перед этой попыткой (методы, шаги) — слова статуса страницы
       if(VERB) console.error(J.name, JSON.stringify(out.tries[out.tries.length-1]));
       out.tries[out.tries.length-1].cross=crossPlane();
