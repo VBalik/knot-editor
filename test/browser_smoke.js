@@ -86,18 +86,19 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     // --- трилистник → Physics → финал
     await setField('msN', 2); const built=await page.evaluate(()=>{ const b=document.querySelector('button.ex[data-knot="trefoil"]'); b.click(); return {crossings:crossings.length, det:knotDet, N, status:document.getElementById('status').textContent}; });   // пресеты в этой сборке скрыты стилем (display:none) — нажатие через DOM, как в прежних проверках
     out.steps.built=built; await sleep(300); const bBuilt=await btns(); await page.click('#play');
-    // 5.03-exp: строка статуса в две части — слова сверху, числа снизу в ячейках постоянной ширины: пока состав ячеек тот же, их левые края и правые края значений не двигаются
-    const stat={sigs:{}, n:0}; let bRun=null;
-    for(let q=0;q<240;q++){ const v=await page.evaluate(()=>{ const nums=document.getElementById('stNums'), full=document.getElementById('status'), fr=full.getBoundingClientRect();   // опрос каждые 15 мс: на быстрой машине вся попытка трилистника — доли секунды
-        return {running, full:full.textContent, fullW:fr.width, text:document.getElementById('stText').textContent, hidden:nums.hidden, cells:[...nums.querySelectorAll('.c')].map(c=>{ const r=c.getBoundingClientRect(), w=c.querySelector('.v').getBoundingClientRect(); return {l:(c.querySelector('.l')||{}).textContent||'', v:c.querySelector('.v').textContent, x:r.left, vr:w.right}; })}; });
-      if(v.running && v.cells.length){ if(!bRun) bRun=await btns(); const sig=v.cells.map(c=>c.l).join('|'), g=stat.sigs[sig]||(stat.sigs[sig]={n:0, x:v.cells.map(c=>[c.x,c.x]), vr:v.cells.map(c=>[c.vr,c.vr]), vals:new Set(), sample:v});
-        g.n++; v.cells.forEach((c,i)=>{ g.x[i][0]=Math.min(g.x[i][0],c.x); g.x[i][1]=Math.max(g.x[i][1],c.x); g.vr[i][0]=Math.min(g.vr[i][0],c.vr); g.vr[i][1]=Math.max(g.vr[i][1],c.vr); }); g.vals.add(v.cells.map(c=>c.v).join(' ')); stat.n++; }
+    // 5.24-exp: строка статуса во время счёта — одна строка постоянного вида: слова в поле постоянной ширины, шкала энергии, числа now и время в ячейках постоянной ширины;
+    //   плашка не меняет размер, шкала и ячейки не двигаются, числа меняются; полный текст — по-прежнему в скрытом #status
+    const stat={n:0, w:new Set(), x:new Set(), vals:new Set(), words:new Set(), full:''}; let bRun=null;
+    for(let q=0;q<240;q++){ const v=await page.evaluate(()=>{ const nums=document.getElementById('stNums'), full=document.getElementById('status'), fr=full.getBoundingClientRect(), P=document.getElementById('statusPill').getBoundingClientRect();   // опрос каждые 15 мс: на быстрой машине вся попытка трилистника — доли секунды
+        const L=s=>{ const e=nums.querySelector(s); return e? Math.round(e.getBoundingClientRect().left*10)/10 : null; };
+        return {running, full:full.textContent, fullW:fr.width, text:document.getElementById('stText').textContent, hidden:nums.hidden, live:nums.classList.contains('live'), pill:Math.round(P.width)+'x'+Math.round(P.height), x:[L('.eb'), L('.now'), L('.tm')].join(','), vals:[...nums.querySelectorAll('.v')].map(e=>e.textContent).join(' ')}; });
+      if(v.running && v.live){ if(!bRun) bRun=await btns(); stat.n++; stat.w.add(v.pill); stat.x.add(v.x); stat.vals.add(v.vals); stat.words.add(v.text); stat.full=v.full; stat.fullW=v.fullW; }
       if(!v.running && /^P done/.test(v.full)) break; await sleep(15); }
-    const sg=Object.values(stat.sigs); out.steps.statusView={samples:stat.n, groups:sg.map(g=>({n:g.n, distinct:g.vals.size, labels:g.sample.cells.map(c=>c.l), text:g.sample.text, full:g.sample.full, drift:Math.max(...g.x.map(a=>a[1]-a[0]), ...g.vr.map(a=>a[1]-a[0]))}))};
-    C.statusTwoParts=stat.n>=3 && sg.length>=1 && sg.every(g=>g.sample.fullW<=2 && /^P \(Physics\)/.test(g.sample.text) && !/\d%|step \d|E \d/.test(g.sample.text) && g.sample.cells.some(c=>c.l==='E') && g.sample.cells.some(c=>c.l==='motion') && Math.max(...g.x.map(a=>a[1]-a[0]), ...g.vr.map(a=>a[1]-a[0]))<0.05) && sg.some(g=>g.vals.size>=2);   // числа менялись (не меньше двух разных наборов значений при одном составе ячеек), а ячейки стояли
+    out.steps.statusView={samples:stat.n, sizes:[...stat.w], positions:[...stat.x], distinct:stat.vals.size, words:[...stat.words].slice(0,6), full:stat.full.slice(0,120)};
+    C.statusOneLine=stat.n>=3 && stat.w.size===1 && stat.x.size===1 && !/null/.test([...stat.x][0]) && stat.vals.size>=2 && [...stat.words].every(t=>/^Physics( · |$)/.test(t)) && stat.fullW<=2 && /^P \(Physics\)/.test(stat.full);   // размер плашки и места шкалы и чисел одни на весь счёт, числа менялись
     const p1=await waitStatus(/^P done/, 180000); const b1=await btns(); out.steps.physics={ms:p1.ms, status:p1.s.slice(0,120), buttons:b1};
     const endView=await page.evaluate(()=>({text:document.getElementById('stText').textContent, hidden:document.getElementById('stNums').hidden, full:document.getElementById('status').textContent}));
-    C.statusAtRest=p1.ok && endView.hidden && endView.text===endView.full && /^P done/.test(endView.text);
+    C.statusAtRest=p1.ok && endView.hidden && /^(Physics finished|Untangled: circle)/.test(endView.text) && /^P done/.test(endView.full);   // 5.24-exp: после счёта — итог словами, полный текст в #status
     C.afterPhysicsAvailableUnlit=p1.ok && vis(b1)==='1' && lit(b1)==='0';
     C.buttonStaysPut=!!bRun && xs(bBuilt)===xs(b0) && xs(bRun)===xs(b0) && xs(b1)===xs(b0) && vis(bRun)==='1';   // 5.03-exp: кнопка Stir стоит на одном месте до счёта, во время P и после него; во время P одной нитью она доступна
     // --- 5.07-exp: ГРУШИ ПО ТРЕБОВАНИЮ (поле «on demand», s2j). Трилистник в покое, умолчания страницы (on demand 1, фон background 1). У трилистника в покое пряди касаются
@@ -131,7 +132,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
       const bJ=await btns();
       out.steps.pearsOnDemand={field:{label:jl.label, title:jl.title.slice(0,120)}, cfg0:{s2j:jl.cfg.s2j, s2b:jl.cfg.s2b, s2v:jl.cfg.s2v}, jam:jl.jam, idle:jA, typed0:t0, off:jB, typed1:t1, back:jC, afterStop:jX, rest:jP.s.slice(0,100)};
       C.pearsOnDemand=jl.label==='on demand' && /on demand/.test(jl.title) && /\(only with background = 1\)/.test(jl.title) && jDef.s2b===0 && jDef.s2j===1 && jl.cfg.s2j===1 && jl.cfg.s2b===1 && jl.cfg.s2v===0.25 &&
-        jA.ok && jA.n>=2 && jA.idle>=1 && jA.idle<jA.n && jA.slowed===0.01 && jA.focus==='s2j' && /^S \(Stir: 4 pears on self-repulsion\) · round 1 · pears idle$/.test(jA.words) && /^S \(Stir: 4 pears on self-repulsion\) · round 1 · pears idle · /.test(jA.full) &&   // первый шаг — в полную силу (idle < n), потом груши встали
+        jA.ok && jA.n>=2 && jA.idle>=1 && jA.idle<jA.n && jA.slowed===0.01 && jA.focus==='s2j' && /^Stir · round 1 · (lap \d+ of \d+ · )?pears idle$/.test(jA.words) && /^S \(Stir: 4 pears on self-repulsion\) · round 1 · pears idle · /.test(jA.full) &&   // первый шаг — в полную силу (idle < n), потом груши встали
         t0.cfg===0 && t0.val==='0' && t0.stir && jB.ok && jB.stir && t1.cfg===1 && t1.val==='1' && t1.stir && jC.ok && jC.stir && jC.idle>jB.idle && jC.n>jB.n &&
         /^S cancelled/.test(jC.stopped||'') && jC.stirAfter===false && /^S cancelled/.test(jX) && jP.ok && lit(bJ)==='0' && vis(bJ)==='1'; }
     // --- поле действует: груши медленнее (раунд дольше — успеть сменить поля, снять экран и сменить размер окна на занятой машине)
