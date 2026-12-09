@@ -140,16 +140,16 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
     let over=[]; for(const e of document.querySelectorAll('#app *')){ if(getComputedStyle(e).display==='none') continue; const b=e.getBoundingClientRect(); if(b.width>0 && b.height>0 && (b.right>vw+0.5 || b.left<-0.5 || b.bottom>vh+0.5)) over.push(e.id||e.className||e.tagName); } o.over=over.slice(0,6);
     const dpr=(typeof DPR!=='undefined')? DPR : 1, d=g('draw'), c=g('gl'); o.bitmap={dw:d.width, dh:d.height, gw:c.width, gh:c.height, dpr, pr:(typeof renderer!=='undefined')? renderer.getPixelRatio() : 1};
     o.heights=[...document.querySelectorAll('.topbar button, .topbar .chip')].filter(e=>e.offsetWidth>0 && !e.closest('.chip button') && !(e.tagName==='BUTTON' && e.closest('.chip'))).map(e=>Math.round(e.getBoundingClientRect().height));
-    o.fonts=[...document.querySelectorAll('.topbar input[type=number]')].filter(e=>e.offsetWidth>0).map(e=>parseFloat(getComputedStyle(e).fontSize)); o.sliders=[...document.querySelectorAll('.topbar input[type=range]')].filter(e=>e.offsetWidth>0).map(e=>Math.round(e.getBoundingClientRect().width));
+    o.fonts=[...document.querySelectorAll('.topbar input[type=number]')].filter(e=>e.offsetWidth>0 || e.id==='msN' /* 5.26-exp: Tries до первой Physics скрыто, шрифт поля проверяется всё равно */).map(e=>parseFloat(getComputedStyle(e).fontSize)); o.sliders=[...document.querySelectorAll('.topbar input[type=range]')].filter(e=>e.offsetWidth>0).map(e=>Math.round(e.getBoundingClientRect().width));
     const tb=document.querySelector('#left .topbar'), cs=getComputedStyle(tb); o.bar={h:Math.round(tb.getBoundingClientRect().height), radius:cs.borderRadius, minH:cs.minHeight}; o.chipH=Math.round(document.querySelector('#left .chip').getBoundingClientRect().height); o.numFont=getComputedStyle(g('randN')).fontSize;
     return o; });
   const bitmapOk=(L)=>Math.abs(L.bitmap.dw-Math.floor(L.draw.w*L.bitmap.dpr))<=1 && Math.abs(L.bitmap.dh-Math.floor(L.draw.h*L.bitmap.dpr))<=1 && Math.abs(L.bitmap.gw-L.gl.w*L.bitmap.pr)<=2 && Math.abs(L.bitmap.gh-L.gl.h*L.bitmap.pr)<=2;
   const inside=(r, L)=>r.x>=-0.5 && r.y>=-0.5 && r.r<=L.vw+0.5 && r.b<=L.vh+0.5 && r.w>0 && r.h>0;
   try{
     // ---------- (1) раскладка на семи экранах ----------
-    const D2=['clear','randKnot','randN','imgLoad'], D3=['play','stir','msN','thick','zone'];   // управление диаграммой — страница 2D; Physics, Stir и настройки нити — страница 3D
+    const D2=['clear','randKnot','randN','imgLoad'], D3=['play','stir','thick','zone'];   // управление диаграммой — страница 2D; Physics, Stir и настройки нити — страница 3D; 5.26-exp: поле Tries (#msN) — на странице 3D, но только когда есть нить и Physics не идёт (пока идёт Physics скрыто; см. msNOk)
     const pageOk=(L, w, pg)=>{ const on=(pg==='2d'? D2 : D3), off=(pg==='2d'? D3 : D2), cv=(pg==='2d'? 'draw' : 'gl'), other=(pg==='2d'? 'gl' : 'draw');
-      return L.paged && L.page===pg && on.every(id=>L.shown[id] && inside(L[id], L)) && off.every(id=>!L.shown[id]) && L.shown[cv] && !L.shown[other] && L.shown.tab2d && L.shown.tab3d && L.shown.statusPill && inside(L.statusPill, L) && L.over.length===0 && L.scrollW<=w && L.glHidden===(pg==='2d'); };
+      return L.paged && L.page===pg && on.every(id=>L.shown[id] && inside(L[id], L)) && off.every(id=>!L.shown[id]) && (pg==='2d'? !L.shown.msN : (!L.shown.msN || inside(L.msN, L))) && L.shown[cv] && !L.shown[other] && L.shown.tab2d && L.shown.tab3d && L.shown.statusPill && inside(L.statusPill, L) && L.over.length===0 && L.scrollW<=w && L.glHidden===(pg==='2d'); };
     if(ONLY.includes('layout') || ONLY.includes('controls')){ const rows=[];
       for(const [w, h] of PHONES){ const T=await open(w, h, true); await T.seed(5); await T.setN('randN', 12); await T.page.tap('#randKnot'); await sleep(500); const L=await layoutOf(T.page);
         if(w===375 && h===812) await T.page.screenshot({path:path.join(DIR, 'phone_375x812.png')}); if(w===320) await T.page.screenshot({path:path.join(DIR, 'phone_320x568.png')});
@@ -169,11 +169,13 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
     const T=await open(375, 812, true), page=T.page;
     if(ONLY.includes('run')){ await T.seed(11); await T.setN('randN', 60); await page.tap('#randKnot'); await sleep(900); const n=await page.evaluate(()=>crossings.length), st0=await T.status();
       const pill2d=await page.evaluate(()=>document.getElementById('stText').textContent.slice(0,40));   // сообщение о диаграмме видно на странице 2D
-      await T.go('3d'); await T.setN('msN', 1); await page.tap('#play'); const started=await page.evaluate(()=>running || /^P/.test(document.getElementById('status').textContent)); const done=await T.waitDone(240000); const st1=await T.status();
-      const stirOn=await page.evaluate(()=>!document.getElementById('stir').disabled); const pill=await page.evaluate(()=>{ const p=document.getElementById('statusPill').getBoundingClientRect(), t=document.getElementById('stText'); return {text:t.textContent.slice(0,60), b:p.bottom, vh:innerHeight, h:p.height}; });
+      await T.go('3d'); await T.setN('msN', 1); await page.tap('#play'); const msN0=await page.evaluate(()=>running && getComputedStyle(document.getElementById('triesChip')).display==='none'); const started=await page.evaluate(()=>running || /^P/.test(document.getElementById('status').textContent));   // 5.26-exp: пока идёт Physics, Tries скрыто
+       const done=await T.waitDone(240000); const st1=await T.status();
+      const Lr=await layoutOf(page), msNOk=msN0 && !!Lr.shown.msN && inside(Lr.msN, Lr) && Lr.msN.h>=24 && Lr.msN.w>=40; const stirOn=await page.evaluate(()=>!document.getElementById('stir').disabled);   // 5.26-exp: Tries скрыто, пока идёт Physics, и показано после неё
+       const pill=await page.evaluate(()=>{ const p=document.getElementById('statusPill').getBoundingClientRect(), t=document.getElementById('stText'); return {text:t.textContent.slice(0,60), b:p.bottom, vh:innerHeight, h:p.height}; });
       await page.tap('#stir'); await sleep(1200); const inStir=await page.evaluate(()=>!!_stir), stS=await T.status(); await page.tap('#play'); await sleep(600); const afterStop=await page.evaluate(()=>({stir:!!_stir, running, label:document.getElementById('play').textContent}));
-      S.run={n, st0:st0.slice(0,120), pill2d, started, done, st1:st1.slice(0,100), stirOn, pill, inStir, stS:stS.slice(0,80), afterStop};
-      C.randomPhysicsStir=n===60 && /^random diagram: 60/.test(pill2d) && done && /^P done/.test(st1) && stirOn && pill.text.length>0 && pill.b<=pill.vh && inStir && /^S/.test(stS) && !afterStop.stir && !afterStop.running; }
+      S.run={msN0, msNOk, msNr:{shown:Lr.shown.msN, r:Lr.msN, vh:Lr.vh}, n, st0:st0.slice(0,120), pill2d, started, done, st1:st1.slice(0,100), stirOn, pill, inStir, stS:stS.slice(0,80), afterStop};
+      C.randomPhysicsStir=msNOk && n===60 && /^random diagram: 60/.test(pill2d) && done && /^P done/.test(st1) && stirOn && pill.text.length>0 && pill.b<=pill.vh && inStir && /^S/.test(stS) && !afterStop.stir && !afterStop.running; }
 
     if(ONLY.includes('tabs')){ const R={}; await T.go('2d'); await page.tap('#clear'); await T.seed(11); await T.setN('randN', 60); await page.tap('#randKnot'); await sleep(900); await T.setN('msN', 1);
       const St=()=>page.evaluate(()=>{ const g=id=>document.getElementById(id), d=g('draw'), c=g('gl'); return {page:window.__page(), sel:[g('tab2d').getAttribute('aria-selected'), g('tab3d').getAttribute('aria-selected')], attr:g('app').getAttribute('data-page'), glHidden:_glHidden, running, bm:[d.width, d.height, c.width, c.height],
@@ -181,7 +183,7 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       R.s0=await St();
       // кнопки страницы 3D на странице 2D не достать (и наоборот): под местом, где стоит кнопка другой страницы, лежит элемент показанной страницы
       const under=(ids)=>page.evaluate((ids)=>ids.map(id=>{ const b=document.getElementById(id).getBoundingClientRect(), t=document.elementFromPoint(b.left+b.width/2, b.top+b.height/2); return t? (t.closest('#left')? 'left' : t.closest('#right')? 'right' : t.closest('#tabs')? 'tabs' : (t.id||t.tagName)) : null; }), ids);
-      R.under2d=await under(['play','stir','msN','zone']);
+      R.under2d=await under(['play','stir','zone']);   // 5.26-exp: Tries (msN) до первой Physics скрыто — места на странице у него нет
       await page.tap('#tab3d'); await sleep(450); R.s1=await St(); R.under3d=await under(['clear','randKnot','imgLoad']);
       // Physics идёт; на странице 2D вид 3D не рисуется, а статус продолжает обновляться; возврат на 3D — вид рисуется снова
       await page.evaluate(()=>{ window.__frames=0; const rr=renderer.render.bind(renderer); renderer.render=function(a, b){ window.__frames++; return rr(a, b); }; });
@@ -200,7 +202,7 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
       const x0=await Tx(), pl=await T.rect('statusPill'); await T.tap(pl.x+pl.w/2, pl.y+pl.h/2); await sleep(300); const x1=await Tx(); await T.tap(pl.x+pl.w/2, pl.y+pl.h/2); await sleep(300); const x2=await Tx();
       S.statusOpen={x0, x1, x2}; C.statusOpens=!x0.open && x0.sh>x0.ch+4 && x1.open && x1.sh<=x1.ch+1 && x1.h>x0.h && x1.b===x0.b && x1.y>=0 && !x2.open && x2.h===x0.h; }
 
-    if(ONLY.includes('wins')){ await T.go('2d'); await page.tap('#clear'); await T.seed(3); await T.setN('randN', 10); await page.tap('#randKnot'); await sleep(500); await T.go('3d'); await T.setN('msN', 5); await page.tap('#play'); const done=await T.waitDone(240000); await sleep(600);
+    if(ONLY.includes('wins')){ await T.go('2d'); await page.tap('#clear'); await T.seed(3); await T.setN('randN', 10); await page.tap('#randKnot'); await sleep(500); await T.go('3d'); await page.evaluate(()=>window.__knotSet({ms:5})); await page.tap('#play'); const done=await T.waitDone(240000); await sleep(600);
       const W=()=>page.evaluate(()=>{ const g=document.getElementById('gl').getBoundingClientRect(); return {gl:[g.left, g.top, g.right, g.bottom], wins:[...document.querySelectorAll('.msWin')].map(w=>{ const b=w.getBoundingClientRect(), h=w.querySelector('.msHead').getBoundingClientRect(); return {k:+w.dataset.k, x:b.left, y:b.top, r:b.right, b:b.bottom, w:b.width, h:b.height, hx:h.left+h.width/2, hy:h.top+h.height/2, cls:w.className, vis:getComputedStyle(w).visibility}; })}; });
       const w0=await W(); const row=w0.wins.length===5 && w0.wins.every(w=>Math.abs(w.y-w0.wins[0].y)<1 && w.x>=w0.gl[0] && w.r<=w0.gl[2]+0.5 && w.y>=w0.gl[1] && w.b<=w0.gl[3] && w.w>=50 && w.h>=60);
       const t2=w0.wins.find(w=>w.k===2) || w0.wins[1]; await T.tap(t2.x+t2.w/2, t2.b-18); await sleep(400); const w1=await W(); const selected=!!(w1.wins.find(w=>w.k===t2.k)||{cls:''}).cls.match(/\bshown\b/);
@@ -364,7 +366,7 @@ const PHONES=[[320,568],[360,640],[375,667],[375,812],[390,844],[412,915],[430,9
 
     // ---------- окна двадцати попыток помещаются в поле 3D и на самом маленьком экране, в обоих положениях ----------
     if(ONLY.includes('fit')){ const F={};
-      for(const [w, h] of [[320,568],[568,320]]){ const E=await open(w, h, true); await E.seed(3); await E.page.evaluate(()=>{ let t=0; do{ randomKnot(5); }while(isUnknot && t++<40); }); await sleep(400); await E.go('3d'); await E.setN('msN', 20); await E.page.tap('#play'); const done=await E.waitDone(420000); await sleep(700);
+      for(const [w, h] of [[320,568],[568,320]]){ const E=await open(w, h, true); await E.seed(3); await E.page.evaluate(()=>{ let t=0; do{ randomKnot(5); }while(isUnknot && t++<40); }); await sleep(400); await E.go('3d'); await E.page.evaluate(()=>window.__knotSet({ms:20})); await E.page.tap('#play'); const done=await E.waitDone(420000); await sleep(700);
         F[w+'x'+h]=await E.page.evaluate((done)=>{ const g=document.getElementById('gl').getBoundingClientRect(), d=document.getElementById('msDock').getBoundingClientRect(), ws=[...document.querySelectorAll('.msWin')].map(e=>e.getBoundingClientRect());
           const cut=ws.filter(b=>b.left<d.left-0.5 || b.right>d.right+0.5 || b.top<d.top-0.5 || b.bottom>d.bottom+0.5 || b.bottom>g.bottom+0.5).length, caps=[...document.querySelectorAll('.msWin .msE')].map(e=>e.scrollWidth-e.clientWidth);
           return {done, n:ws.length, cut, rows:new Set(ws.map(b=>Math.round(b.top))).size, tile:ws.length? [Math.round(ws[0].width), Math.round(ws[0].height)] : null, gl:[Math.round(g.width), Math.round(g.height)], free:Math.round(g.bottom-Math.max(...ws.map(b=>b.bottom))), capCut:caps.filter(v=>v>1).length}; }, done);

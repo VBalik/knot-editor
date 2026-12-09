@@ -92,7 +92,7 @@ function analyse(rec){   // rec: [t, camDist, R, L, N, eMin, eMax, near, far, ru
   try{
     await page.goto('file://'+COPY); await page.waitForFunction(()=>typeof window.__stirDbg==='function' && !!document.getElementById('gl'), null, {timeout:60000}); await sleep(600);
     await page.evaluate(()=>{ try{ localStorage.removeItem('knotEditorSettings'); }catch(e){} }); await page.reload(); await page.waitForFunction(()=>typeof window.__stirDbg==='function', null, {timeout:60000}); await sleep(600);
-    await page.fill('#msN', '1'); await page.press('#msN', 'Enter');
+    await page.evaluate(()=>window.__knotSet({ms:1}));   // 5.26-exp: Physics — одна попытка, поле Tries скрыто до первой Physics
     await page.evaluate(th=>{ const el=document.getElementById('thick'); el.value=String(th); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }, TH);
     if(KNOT==='unknot') out.built=await makeUnknotInPage(page, +(process.env.BV_C||40), +(process.env.BV_SEED||3));
     else{ const J=JSON.parse(fs.readFileSync(path.join(ROOT, 'test/out/hard/gordian.json'), 'utf8'));   // импорт диаграммы по укладке, как в test/pdknot.js

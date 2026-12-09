@@ -48,6 +48,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
   const lit=b=>b.map(q=>(q.on && q.pressed==='true')? 1 : (!q.on && q.pressed==='false')? 0 : 9).join('');
   const vis=b=>b.map(q=>(!q.hidden && q.shown && !q.disabled)? 1 : 0).join('');   // 5.03-exp: «доступна» — на месте и не погашена (кнопки больше не прячутся)
   const xs=b=>b.map(q=>q.x+':'+q.w).join(',');
+  const setHid=async(id, v)=>{ await page.evaluate(({id, v})=>{ const f=document.getElementById(id); f.value=String(v); f.dispatchEvent(new Event('input', {bubbles:true})); f.dispatchEvent(new Event('change', {bubbles:true})); }, {id, v}); };   // 5.26-exp: поле Tries (#msN) скрыто, пока нет нити или идёт Physics — Playwright-fill его не берёт
+  const setMs=(n)=>page.evaluate(n=>window.__knotSet({ms:n}), n);   // 5.26-exp: серия попыток Physics — только люк
   const setField=async(id, v)=>{ await page.fill('#'+id, String(v)); await page.press('#'+id, 'Enter'); await page.evaluate(id=>document.getElementById(id).blur(), id); };
   try{
     await page.goto('file://'+COPY); await page.waitForFunction(()=>typeof window.__stirDbg==='function' && !!document.getElementById('gl'), null, {timeout:60000}); await sleep(800);
@@ -84,7 +86,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
       out.steps.countField={typed, arrows, hook};
       C.countFieldEven=typed.every(q=>q.cfg===q.want && q.val===String(q.want)) && arrows.join(',')==='6/6,8/8,8/8,6/6,4/4,4/4' && hook.join(',')==='6,8,6,6,6,4,4'; }
     // --- трилистник → Physics → финал
-    await setField('msN', 2); const built=await page.evaluate(()=>{ const b=document.querySelector('button.ex[data-knot="trefoil"]'); b.click(); return {crossings:crossings.length, det:knotDet, N, status:document.getElementById('status').textContent}; });   // пресеты в этой сборке скрыты стилем (display:none) — нажатие через DOM, как в прежних проверках
+    await setHid('msN', 2); await setMs(2); const built=await page.evaluate(()=>{ const b=document.querySelector('button.ex[data-knot="trefoil"]'); b.click(); return {crossings:crossings.length, det:knotDet, N, status:document.getElementById('status').textContent}; });   // пресеты в этой сборке скрыты стилем (display:none) — нажатие через DOM, как в прежних проверках
     out.steps.built=built; await sleep(300); const bBuilt=await btns(); await page.click('#play');
     // 5.24-exp: строка статуса во время счёта — одна строка постоянного вида: слова в поле постоянной ширины, шкала энергии, числа now и время в ячейках постоянной ширины;
     //   плашка не меняет размер, шкала и ячейки не двигаются, числа меняются; полный текст — по-прежнему в скрытом #status
@@ -224,24 +226,24 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     const capN=page.evaluate(()=>new Promise(res=>{ const t0=performance.now(); (function poll(){ const st=document.getElementById('status').textContent;
       if(/^S \(Stir: /.test(st)){ res({ok:true, s:st, lit:['stir'].map(id=>{ const b=document.getElementById(id); return (b.classList.contains('on') && b.getAttribute('aria-pressed')==='true')? 1 : 0; }).join('')}); return; }
       if(performance.now()-t0>20000){ res({ok:false, s:st, lit:''}); return; } setTimeout(poll, 4); })(); }));
-    await page.click('#stir'); const sN=await capN; const bN=sN.lit; const pN=await waitStatus(/^P done \(round 3 after S\)/, 120000); const bN2=await btns(); const dN=await page.evaluate(()=>{ const d=window.__stirDbg(); return {run:d.run, fails:d.fails, lower:d.lower, noAuto:d.noAuto, round:d.round, lapsKnot:window.__srepCfg().lapsKnot}; });
-    out.steps.natural={start:sN.s, lit:bN, end:pN.s, ms:pN.ms, buttons:bN2, dbg:dN}; C.naturalEnd=sN.ok && bN==='1' && pN.ok && /S: pears ×4 on self-repulsion \(Stir\) done \(\d+ steps\) · Stir changed nothing$/.test(pN.s) && lit(bN2)==='0' && vis(bN2)==='1' && dN.run===2 && dN.fails===2 && dN.lower===false && dN.noAuto && dN.round===3 && dN.lapsKnot===0.5;
+    await page.click('#stir'); const sN=await capN; const bN=sN.lit; const pN=await waitStatus(/^P done \(round 4 after S\)/, 120000); const bN2=await btns(); const dN=await page.evaluate(()=>{ const d=window.__stirDbg(); return {run:d.run, fails:d.fails, lower:d.lower, noAuto:d.noAuto, round:d.round, lapsKnot:window.__srepCfg().lapsKnot}; });
+    out.steps.natural={start:sN.s, lit:bN, end:pN.s, ms:pN.ms, buttons:bN2, dbg:dN}; C.naturalEnd=sN.ok && bN==='1' && pN.ok && /S: pears ×4 on self-repulsion \(Stir\) done \(\d+ steps\) · Stir changed nothing$/.test(pN.s) && lit(bN2)==='0' && vis(bN2)==='1' && dN.run===3 && dN.fails===3 && dN.lower===false && dN.noAuto && dN.round===4 && dN.lapsKnot===0.5;
     // --- Stop посреди раунда — отмена
-    await setField('s2v', 0.01); await page.click('#stir'); const sC=await waitStatus(/^S \(Stir: 4 pears on self-repulsion\) · round 4/, 20000); const bC=await btns();
+    await setField('s2v', 0.01); await page.click('#stir'); const sC=await waitStatus(/^S \(Stir: 4 pears on self-repulsion\) · round 5/, 20000); const bC=await btns();
     await page.click('#play'); const sX=await status(); const bX=await btns(); const stX=await page.evaluate(()=>({stir:!!_stir, running, ext:!!_rodExt, mul:!!_rodMul, play:document.getElementById('play').textContent, round:_spRound}));
-    out.steps.cancel={mid:sC.s, litMid:lit(bC), status:sX, buttons:bX, st:stX}; C.cancel=sC.ok && lit(bC)==='1' && sX==='S cancelled · Physics runs P from this shape' && lit(bX)==='0' && vis(bX)==='1' && !stX.stir && !stX.running && !stX.ext && !stX.mul && stX.play==='Physics' && stX.round===3;
+    out.steps.cancel={mid:sC.s, litMid:lit(bC), status:sX, buttons:bX, st:stX}; C.cancel=sC.ok && lit(bC)==='1' && sX==='S cancelled · Physics runs P from this shape' && lit(bX)==='0' && vis(bX)==='1' && !stX.stir && !stX.running && !stX.ext && !stX.mul && stX.play==='Physics' && stX.round===4;
     // --- первый кадр после нажатия (в браузере старт раунда отложен на кадр): (а) второе нажатие в той же задаче отпускает груши до первого шага — это отмена,
     //     раунд не считается; (б) одно нажатие — «S (Stir) · starting…», затем раунд с грушами, разложенными по правилу
     const ffA=await page.evaluate(()=>{ const r0=_spRound, on=()=>document.getElementById('stir').classList.contains('on')? 1 : 0; document.getElementById('stir').click();
       const a={mode:_stir? _stir.mode : null, sw:!!_sw, lit:window.__stirDbg().lit, status:document.getElementById('status').textContent, btn:on()}; document.getElementById('stir').click();
       return {r0, a, b:{stir:!!_stir, running, lit:window.__stirDbg().lit, status:document.getElementById('status').textContent, round:_spRound, btn:on()}}; });
     const ffB=await page.evaluate(()=>{ document.getElementById('stir').click(); return {mode:_stir? _stir.mode : null, sw:!!_sw, lit:window.__stirDbg().lit, status:document.getElementById('status').textContent}; });
-    const sFF=await waitStatus(/^S \(Stir: 4 pears on self-repulsion\) · round 4/, 20000); const ffSet=await page.evaluate(()=>{ const d=window.__stirDbg(); return d.sw? {n:N, sw:d.sw, set0:d.sw.set0, lead:d.sw.lead, vg:d.sw.vg, on:d.sw.on} : null; });
+    const sFF=await waitStatus(/^S \(Stir: 4 pears on self-repulsion\) · round 5/, 20000); const ffSet=await page.evaluate(()=>{ const d=window.__stirDbg(); return d.sw? {n:N, sw:d.sw, set0:d.sw.set0, lead:d.sw.lead, vg:d.sw.vg, on:d.sw.on} : null; });
     await page.click('#play'); const sFFc=await status(); out.steps.firstFrame={doubleClick:ffA, single:ffB, status:sFF.s, set:ffSet && {set0:ffSet.set0, lead:ffSet.lead, vg:ffSet.vg, on:ffSet.on, pears:ffSet.sw.pears}, cancelled:sFFc};
     C.firstFrame=ffA.a.mode==='remap?' && !ffA.a.sw && ffA.a.lit.join()==='1' && ffA.a.status==='S (Stir) · starting…' && ffA.a.btn===1 &&
       !ffA.b.stir && !ffA.b.running && ffA.b.lit.length===0 && ffA.b.status==='S cancelled · Physics runs P from this shape' && ffA.b.round===ffA.r0 && ffA.b.btn===0 &&
       ffB.mode==='remap?' && !ffB.sw && ffB.lit.join()==='1' && ffB.status==='S (Stir) · starting…' &&
-      sFF.ok && !!ffSet && ffSet.set0.join()==='1' && ffSet.lead===1 && ffSet.vg===0.01 && ffSet.sw.sh===shOf(4) && pearsLaid(ffSet.sw, ffSet.n, 4, false) && /^S cancelled/.test(sFFc);   // четвёртый раунд на узле — раскладка сдвинута (5.09-exp)
+      sFF.ok && !!ffSet && ffSet.set0.join()==='1' && ffSet.lead===1 && ffSet.vg===0.01 && ffSet.sw.sh===shOf(5) && pearsLaid(ffSet.sw, ffSet.n, 4, false) && /^S cancelled/.test(sFFc);   // пятый раунд на узле (5.26-exp: после трёх неудач цепочки) — раскладка сдвинута (5.09-exp)
     // --- 5.03-exp: во время P кнопка доступна, нажатие накладывает эффект на идущую физику (Stop не нужен); отпустили — физика идёт дальше до покоя
     const dP=await page.evaluate(()=>{ document.getElementById('play').click(); const b=()=>['stir'].map(id=>{ const q=document.getElementById(id); return (q.hidden || q.disabled)? 1 : 0; }).join(''); const r={running, off:b(), round0:_spRound};
       document.getElementById('stir').click(); r.afterClick={stir:!!_stir, lit:window.__stirDbg().lit, round:_spRound}; return r; });   // Physics и сразу нажатие Stir в той же задаче: P уже идёт — раунд стартует с её формы
@@ -297,7 +299,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
         return r; };
       (function poll(){ if(start && !_stir){ swTick=orig; const sw=_dbgStir && _dbgStir.sw; res({ok:true, start, checks, set, why:sw && sw.why, steps:sw && sw.steps, ms:Math.round(performance.now()-t0)}); return; }
         if(performance.now()-t0>60000){ swTick=orig; res({ok:false, start, checks, set}); return; } setTimeout(poll, 4); })(); }), change||null);
-    { await setField('s2b', 0); await setField('s2v', 0.25); await setField('msN', 1); const cfgD=await page.evaluate(()=>{ window.__shadow0=SREP.shadow; SREP.shadow=false; return window.__stirCfg(); });
+    { await setField('s2b', 0); await setField('s2v', 0.25); await setHid('msN', 1); await setMs(1); const cfgD=await page.evaluate(()=>{ window.__shadow0=SREP.shadow; SREP.shadow=false; return window.__stirCfg(); });
       const tA=await tangleP(0); const exA=exitPoll(null); await page.click('#stir'); const rA=await exA; const pA=await waitStatus(/^P done \(round \d+ after S\)/, 120000); const bA=await btns();
       out.steps.energyExitOwnEnd={cfg:{s2b:cfgD.s2b, s2e:cfgD.s2e, s2l:cfgD.s2l}, tangle:tA, start:rA.start, why:rA.why, steps:rA.steps, nChecks:rA.checks.length, last:rA.checks.slice(-2), status:pA.s.slice(0,200)};
       const firstA=rA.ok && rA.start? rA.checks.find(c=>c[1]>0 && c[1]<Math.max(2.5, 0.6*rA.start.E0)) : null;
@@ -309,7 +311,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
       const firstB=rB.ok && rB.set? rB.checks.find(c=>c[0]>rB.set.i && c[1]>0 && c[1]<Math.max(2.5, 0.95*rB.start.E0)) : null;
       C.energyExitLive=tB.ok && rB.ok && rB.start.fr===0.05 && !!rB.set && rB.set.i===25 && rB.set.cfg===0.95 && rB.set.fr===0.95 && rB.set.field==='0.95' && rB.checks.filter(c=>c[0]<=rB.set.i).every(c=>c[2]===0.05) && rB.checks.filter(c=>c[0]>rB.set.i).every(c=>c[2]===0.95) &&
         rB.why==='energy' && !!firstB && rB.steps===firstB[0] && firstB[1]>=Math.max(2.5, 0.05*rB.start.E0) && pB.ok && /loosened the knot/.test(pB.s);
-      await page.evaluate(()=>{ SREP.shadow=window.__shadow0; }); await setField('s2e', 0.45); await setField('msN', 2); }   // 0.45 — изменённое значение: его проверяет перезагрузка ниже
+      await page.evaluate(()=>{ SREP.shadow=window.__shadow0; }); await setField('s2e', 0.45); await setHid('msN', 2); await setMs(2); }   // 0.45 — изменённое значение: его проверяет перезагрузка ниже
     // --- 5.03-exp: запятая в дробном поле вводит точку (раньше браузер её отбрасывал: «0,07» становилось 7 и упиралось в предел); стрелка ↑ шагает на 0.01, а не на единицу,
     //     в поле зоны (zone) — на 0.5
     await page.fill('#s2w', ''); await page.type('#s2w', '0,07'); await page.press('#s2w', 'Enter'); const comma=await page.evaluate(()=>({cfg:window.__stirCfg().s2w, val:document.getElementById('s2w').value}));
@@ -347,7 +349,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
       C.bigRingWhole=off===0 && seen===72 && m.far>=m.camD+m.R && m.near<m.camD-m.R && Math.abs(m.floor-m.R/5)<0.01*m.floor && Math.abs(m.grid-m.floor)<1e-9 && m.shadow>=1.9*m.R && m.drawn>2*m.phys && Math.abs(m.drawn-m.view.minR*m.R)<1e-6; }
     // (б) кадр идёт за узлом и НЕ сбрасывает зум пользователя: тривиальный узел в 40 пересечений за несколько секунд P раздувается в кольцо вчетверо больше исходного;
     //     зум ×0.6, заданный до счёта, цел после него (до 5.04 первый же рывок кадра возвращал расстояние по умолчанию), узел в кадре, в конце кадр — точно по узлу
-    { await setField('msN', 1);
+    { await setHid('msN', 1); await setMs(1);
       const ub=await page.evaluate(()=>{ let _s=3; const rnd=()=>{ _s=(Math.imul(_s,1103515245)+12345)&0x7fffffff; return _s/0x7fffffff; };
         const wig=(K)=>{ const A=[], B=[]; for(let k=1;k<=K;k++){ const w=0.8/Math.pow(k,0.55); A.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); B.push([w*(2*rnd()-1), 2*Math.PI*rnd()]); } const M=Math.max(900, Math.min(24000, 20*K*K)), pts=[];
           for(let i=0;i<M;i++){ const t=2*Math.PI*i/M; let x=Math.cos(t), y=Math.sin(t); for(let k=1;k<=K;k++){ x+=A[k-1][0]*Math.cos(k*t+A[k-1][1]); y+=B[k-1][0]*Math.cos(k*t+B[k-1][1]); } pts.push({x, y}); } return pts; };
