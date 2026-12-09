@@ -277,12 +277,12 @@
     g.guardE=[[0.6,0.01],[0.6,2],[0.35,'x'],[0.6,0.35],[0.6,0.05],[0.6,1],[0.6,-1],[0.6,NaN],[0.4,''],[0.6,'0.45'],[0.6,0.33]].map(([p,v])=>{ window.__stirCfg({s2e:p}); return window.__stirCfg({s2e:v}).s2e; }); restore();
     g.fieldE=[fld('s2e','0.01','change'), fld('s2e','3','change'), fld('s2e','abc','change'), fld('s2e','0.7','input')]; restore();
     g.attrE=[H.el('s2e').min, H.el('s2e').max, H.el('s2e').step]; g.titleE=String(H.el('s2e').title||''); g.titleB=String(H.el('s2b').title||''); g.titleP=String(H.el('s2p').title||''); g.titleJfull=String(H.el('s2j').title||''); g.e2=[STIRDBG.s2e.d, STIRDBG.s2e.min, STIRDBG.s2e.max, STIRDBG.s2e.step, !!STIRDBG.s2e.int, !!STIRDBG.s2e.even];
-    g.srep={rounds:SREP.rounds, exitFrac:SREP.exitFrac, exitE:SREP.exitE, same:SREP.same};
-    checks.cfg=eq(g.page,{s2n:4,s2a:10,s2z:0,s2w:0.02,s2v:0.25,s2l:6,s2e:0.6,s2b:0,s2p:1,s2j:1}) && g.guard.s2b===1 && g.guard.s2l===1 && g.guard.s2p===1 && g.guard.s2j===1 && eq(g.guardJ,[0,1,1,0]) && eq(g.keys,['s2n','s2a','s2z','s2w','s2v','s2l','s2e','s2b','s2p','s2j']) && g.s3field!=='function' &&
+    g.srep={rounds:SREP.rounds, rounds1:SREP.rounds1, dry:SREP.dry, dry1:SREP.dry1, exitFrac:SREP.exitFrac, exitE:SREP.exitE, same:SREP.same};
+    checks.cfg=eq(g.page,{s2n:4,s2a:10,s2z:0,s2w:0.02,s2v:0.25,s2l:2,s2e:0.6,s2b:0,s2p:1,s2j:1}) && g.guard.s2b===1 && g.guard.s2l===1 && g.guard.s2p===1 && g.guard.s2j===1 && eq(g.guardJ,[0,1,1,0]) && eq(g.keys,['s2n','s2a','s2z','s2w','s2v','s2l','s2e','s2b','s2p','s2j']) && g.s3field!=='function' &&
       /^Stir: pears on demand/.test(g.titleJ) && eq(g.minmaxJ,['0','1']) &&
       eq(g.guardE,[0.05,1,0.35,0.35,0.05,1,0.05,0.6,0.4,0.45,0.33]) && eq(g.fieldE,[[0.05,'0.05'],[1,'1'],[1,'1'],[0.7,'0.7']]) && eq(g.attrE,['0.05','1','0.05']) && eq(g.e2,[0.6,0.05,1,0.05,false,false]) &&
       /^Stir: energy exit/.test(g.titleE) && /0\.12/.test(g.titleE) && /every 20 steps/.test(g.titleE) && /^Stir: background — 0: only the pears push/.test(g.titleB) && /\(only with background = 1\)/.test(g.titleP) && /\(only with background = 1\)/.test(g.titleJfull) && /background set to 0/.test(g.titleP) &&
-      eq(g.srep,{rounds:8, exitFrac:0.12, exitE:2.5, same:1e-3}) &&
+      eq(g.srep,{rounds:8, rounds1:24, dry:2, dry1:6, exitFrac:0.12, exitE:2.5, same:1e-3}) &&
       eq(g.def,{s2n:4,s2a:10,s2z:2,s2w:0.02,s2v:0.25,s2l:6,s2e:0.6,s2b:0,s2p:1,s2j:0}) && eq(g.bad,{s2n:4,s2a:0,s2z:8,s2w:0.02,s2v:0.01,s2l:6,s2e:0.6,s2b:0,s2p:1,s2j:0}) && g.frac.s2n===6 && g.frac.s2l===2 && g.objs[0] &&
       eq(g.even,[4,6,8,6,8,6,8,6,4,4,8,8,4,6,6,6,8,6,8,6,4,8,6,4]) &&
       eq(g.fields.typed,[0.1,'0.1']) && eq(g.fields.typedEmpty,[0.1,'']) && eq(g.fields.changedBig,[0.5,'0.5']) && eq(g.fields.changedNeg,[0,'0']) && eq(g.fields.changedTxt,[0.25,'0.25']) && eq(g.fields.intRound,[4,'4']) && eq(g.fields.odd,[8,'8']) && eq(g.fields.oddDown,[6,'6']) && eq(g.fields.big,[8,'8']) &&
@@ -299,7 +299,7 @@
     M.hiddenCss=src.indexOf('.stirdbg[hidden]{display:none}')>0 && cnt(/if\(STIR_TEST_UI\) s\.hidden=false;/g)===1 && cnt(/const STIR_TEST_UI=\(APP_VER_TAG!==''\);/g)===1;
     M.nowrap=src.indexOf('#stirDbg .chip label{gap:3px;white-space:nowrap}')>0;
     const b0=src.indexOf('<body'), s0=src.indexOf('<script', b0), body=(b0>0 && s0>b0)? src.slice(b0, s0) : ''; M.bodyLen=body.length; M.bodyOld=(body.match(/Stir [123]\b/g)||[]).length;   // разметка до первого скрипта
-    const bt=(src.match(/<button id="stir" [^>]*title="([^"]*)"/)||[])[1]||''; M.btnTitle={len:bt.length, pears:/pears/.test(bt), even:/4, 6 or 8/.test(bt), opp:/opposite directions/.test(bt), probes:/Physics probes/.test(bt), demand:/on demand/.test(bt), old:/Stir [123]/.test(bt), exit:/energy exit \(0\.6\)/.test(bt), bg:/background 0/.test(bt), laps6:/\(6 by default\)/.test(bt), lower:/lower minimum/.test(bt), r8:/up to 8 rounds/.test(bt), two:/two rounds in a row/.test(bt)};   /* 5.09-exp: подсказка кнопки — о новых умолчаниях и правиле повторов; пробы и «по требованию» (только при фоне) в ней больше не названы */
+    const bt=(src.match(/<button id="stir" [^>]*title="([^"]*)"/)||[])[1]||''; M.btnTitle={len:bt.length, pears:/pears/.test(bt), even:/4, 6 or 8/.test(bt), opp:/opposite directions/.test(bt), probes:/Physics probes/.test(bt), demand:/on demand/.test(bt), old:/Stir [123]/.test(bt), exit:/energy exit \(0\.6\)/.test(bt), bg:/background 0/.test(bt), laps6:/\(2 by default\)/.test(bt), lower:/lower minimum/.test(bt), r8:/up to 24 rounds per click \(8 for a true knot\)/.test(bt), two:/several rounds in a row \(6 for a possibly trivial knot, 2 for any other\) have found no lower minimum/.test(bt)};   /* 5.09-exp: подсказка кнопки — о новых умолчаниях и правиле повторов; пробы и «по требованию» (только при фоне) в ней больше не названы */
     M.tipsOld=Object.keys(STIRDBG).filter(id=>/Stir [123]/.test(STIRDBG[id].tip)); M.tipsStir=Object.keys(STIRDBG).filter(id=>/^Stir: /.test(STIRDBG[id].tip)).length; M.tipsNow=Object.keys(STIRDBG).filter(id=>/at once|from the next step|from the next check/.test(STIRDBG[id].tip)).length;   /* 5.09-exp: energy exit действует со следующей проверки выхода (раз в 20 шагов) */
     M.dbgButtons=D().buttons.map(b=>b&&b.id); M.ids=STIR_IDS.slice(); M.nFields=cnt(/<input id="s2[a-z]" type="number">/g);
     out.markup=M;
@@ -431,7 +431,7 @@
     ROD_CAP_MIN=+(env.S3_CAP||40); ROD_CAP_PER_N=0;                                                      // P обрывается пределом шагов — узел остаётся запутанным, условие автоповтора (det 1, Ê > 1.05) держится
     seeded(55, ()=>H.play()); runEnd(100000); const invA=inv0(); a.p0={status:status().slice(0,110), E:+normE().toFixed(3), runDet:_runDet, pending:!!window.__stirAutoPending, hid:hid()};
     a.rounds=[]; seeded(56, ()=>{ H.el('stir').onclick();   // раунд 1 — нажатием
-      for(let r=1; r<=srep0.rounds+1; r++){ const q={round:D().round, lit:D().lit, btn:lits(), hid:hid(), set0:D().sw? D().sw.set0 : null, lay:!!D().sw && D().sw.i===0 && layAt(D().sw.pears, cfg0.s2n, D().round), sh:D().sw? D().sw.sh : null,   /* 5.09-exp: раскладка раунда r сдвинута (A5); цепочка — до SREP.rounds = 8 раундов */ pears:D().sw? D().sw.pears.length : -1, laps:_sw? _sw.passes : null, status:status().slice(0,70)};
+      for(let r=1; r<=srep0.rounds1+1; r++){ const q={round:D().round, lit:D().lit, btn:lits(), hid:hid(), set0:D().sw? D().sw.set0 : null, lay:!!D().sw && D().sw.i===0 && layAt(D().sw.pears, cfg0.s2n, D().round), sh:D().sw? D().sw.sh : null,   /* 5.09-exp: раскладка раунда r сдвинута (A5); цепочка — до SREP.rounds = 8 раундов */ pears:D().sw? D().sw.pears.length : -1, laps:_sw? _sw.passes : null, status:status().slice(0,70)};
         let k=0; while(_stir && k<100000){ window.__knotStir(1); k++; } q.steps=_dbgStir.sw.steps; q.loose=_dbgStir.sw.loose; q.litEnd=_dbgStir.sw.lit; q.last=D().last; runEnd(100000); q.E=+normE().toFixed(3); q.pEnd=status().slice(0,60); q.pending=!!window.__stirAutoPending; a.rounds.push(q);
         const go=window.__stirAutoPending; window.__stirAutoPending=null; if(!go) break; go(); if(!_stir) break; } });
     const invB=inv0(); a.after={rounds:a.rounds.length, round:D().round, lit:lits(), hid:hid(), invOk:invB.ok && lab.sameKnotInvariant(invA, invB), det:_detRobust(3), clear:+lab.clearance(flat(verts), _rod? _rod.sEff : sNom()).clear.toFixed(6)};
@@ -446,9 +446,9 @@
     seeded(59, ()=>{ H.el('stir').onclick(); let k=0; while(_stir && k<100000){ window.__knotStir(1); k++; } }); runEnd(100000); a.again={E:+normE().toFixed(3), last:D().last, pending:!!window.__stirAutoPending, round:D().round}; window.__stirAutoPending=null;
     ROD_CAP_MIN=c0; ROD_CAP_PER_N=c1; restore(); out.auto=a;
     const R=a.rounds, autoR=R.slice(1);
-    checks.auto=a.knot.isUnknot && a.knot.det===1 && a.p0.runDet===1 && a.p0.E>1.05 && !a.p0.pending && /stopped at the step limit/.test(a.p0.status) && R.length>=2 && R.length<=srep0.rounds &&
+    checks.auto=a.knot.isUnknot && a.knot.det===1 && a.p0.runDet===1 && a.p0.E>1.05 && !a.p0.pending && /stopped at the step limit/.test(a.p0.status) && R.length>=2 && R.length<=srep0.rounds1 &&
       R.every((q,i)=>q.round===i+1 && q.lay && q.sh===shOf(i+1) && eq(q.lit,[1]) && q.btn==='1' && q.hid==='0' && eq(q.set0,[1]) && eq(q.litEnd,[1]) && eq(q.last,[1]) && q.pears===cfg0.s2n && q.laps===1) &&
-      autoR.every(q=>/^S \(Stir: 4 pears\)/.test(q.status)) && R.slice(0,-1).every(q=>q.pending && q.E>1.05) && (R.length<srep0.rounds? (R[R.length-1].E<=1.05) : !R[R.length-1].pending) &&
+      autoR.every(q=>/^S \(Stir: 4 pears\)/.test(q.status)) && R.slice(0,-1).every(q=>q.pending && q.E>1.05) && (R.length<srep0.rounds1? (R[R.length-1].E<=1.05) : !R[R.length-1].pending) &&
       a.after.lit==='0' && a.after.invOk && a.after.det===1 && a.after.clear>=0.999 && a.relNoAuto.live && a.cancelNoAuto.live && (a.relNoAuto.E<=1.05 || (a.relNoAuto.noAuto && !a.relNoAuto.pending && a.relNoAuto.runDet===1)) && (a.cancelNoAuto.E<=1.05 || (a.cancelNoAuto.noAuto && !a.cancelNoAuto.pending)) &&
       (a.again.E<=1.05 || (eq(a.again.last,[1]) && a.again.pending)); }
 
@@ -511,7 +511,7 @@
     ROD_CAP_MIN=c0; ROD_CAP_PER_N=c1; toRest(KN.trefoil.prep, 1, 5, 132); L.true1=probe(); L.true2=probe({s2l:7, s2v:0.5});   // настоящий узел: пол-обхода (SREP.lapsKnot, 5.09-exp; было — один), поле laps на него не действует
     restore(); out.laps=L; const R=L.rows, near=(a,b)=>Math.abs(a-b)<1e-6;
     checks.laps=L.knot.isUnknot && L.p0.runDet===1 && L.p0.E>1.05 && R.every(q=>q.det===1 && q.maxSteps===Math.round(q.laps*q.N/q.vg)+1) &&
-      near(R[0].laps,6) && R[0].vg===0.25 && /lap 1\/6/.test(R[0].status) && near(R[1].laps,10) && R[1].vg===0.5 && /lap 1\/10/.test(R[1].status) && near(R[2].laps,1) && R[2].vg===0.25 && !/ · lap /.test(R[2].status) && near(R[3].laps,2) && R[3].vg===0.02 && /lap 1\/2/.test(R[3].status) &&
+      near(R[0].laps,STIRDBG.s2l.d) && STIRDBG.s2l.d===2 && R[0].vg===0.25 && new RegExp('lap 1/'+STIRDBG.s2l.d).test(R[0].status) && near(R[1].laps,10) && R[1].vg===0.5 && /lap 1\/10/.test(R[1].status) && near(R[2].laps,1) && R[2].vg===0.25 && !/ · lap /.test(R[2].status) && near(R[3].laps,2) && R[3].vg===0.02 && /lap 1\/2/.test(R[3].status) &&
       SREP.lapsKnot===0.5 && near(L.true1.laps,SREP.lapsKnot) && L.true1.vg===0.25 && L.true1.maxSteps===Math.round(SREP.lapsKnot*L.true1.N/0.25)+1 && near(L.true2.laps,SREP.lapsKnot) && L.true2.vg===0.5 && L.true2.maxSteps===Math.round(SREP.lapsKnot*L.true2.N/0.5)+1; }
 
   if(only.includes('exit')){ const X={}; restore(); window.__stirCfg(pageDefBg); SREP.shadow=false;   /* 5.09-exp: доля 0.12 — правило раунда с фоном (без фона — s2e, раздел eexit) */ const pr0=Object.assign({}, window.__probeCfg()); window.__probeCfg({on:false}); const c0=ROD_CAP_MIN, c1=ROD_CAP_PER_N;   /* правило «тени» и пробы выключены: здесь проверяется правило по энергии */   // раунд груш на запутанном тривиальном узле кончается раньше своих обходов, как только узел развязался под силой (Ê < max(SREP.exitE, exitFrac·Ê до раунда)); правило требует внешней силы
@@ -579,15 +579,15 @@
       G.F.first.mode==='remap?' && G.F.first.pillRun===true && /^S cancelled/.test(G.F.after.status) && G.F.after.pillRun===false && G.F.after.play==='Physics' && G.F.end.energies.length<=1 && Math.abs(G.F.end.shownE/G.F.ser.best-1)<1e-6 && /^P done · Min: [^,(]+ \(1: [^,)]+\)/.test(G.F.end.status) && !G.F.end.pending &&
       /^S cancelled/.test(G.G.after.status) && G.G.end.energies.length<=1 && Math.abs(G.G.end.shownE/G.G.ser.best-1)<1e-6 && /^P done · Min: [^,(]+ \(1: [^,)]+\)/.test(G.G.end.status); }
 
-  if(only.includes('autocap')){ const A={rounds:[]}; restore(); window.__stirCfg(pageDef); SREP.shadow=false; const c0=ROD_CAP_MIN, c1=ROD_CAP_PER_N;   // 5.02-exp: предел автоповтора (SREP.rounds раундов подряд) считается от последнего НАЖАТИЯ: новое нажатие после исчерпанной цепочки получает свои раунды
+  if(only.includes('autocap')){ const A={rounds:[]}; restore(); window.__stirCfg(pageDef); SREP.shadow=false; const cap1=8; SREP.rounds1=cap1;   /* 5.25-exp: предел det 1 — 24 раунда, а этот узел кольцом кончает раньше (17-й раунд): механизм предела проверяется на сниженном SREP.rounds1 = 8 (возвращается в конце раздела); сам предел страницы — раздел cfg (rounds1 = 24) и правило в auto2 */ const c0=ROD_CAP_MIN, c1=ROD_CAP_PER_N;   // 5.02-exp: предел автоповтора (SREP.rounds раундов подряд) считается от последнего НАЖАТИЯ: новое нажатие после исчерпанной цепочки получает свои раунды
     A.p0=shortTangle(71, 12); window.__stirCfg({s2e:1});   // 5.09-exp: раундов в цепочке 8 (было 3) — раунды короче (energy exit 1: раунд кончается на первой же проверке, где Ê ниже Ê старта), чтобы узел не распутался раньше предела: раздел о счёте раундов, а не о распутывании (с раундами в обход узел распутывался ровно на 8-м)
     const toEnd=(how)=>{ const lit=D().lit; let k=0; while(_stir && k<100000){ window.__knotStir(1); k++; } runEnd(100000); A.rounds.push({how, lit, E:+normE().toFixed(2), round:D().round, pending:!!window.__stirAutoPending}); };
     const autoGo=()=>{ const go=window.__stirAutoPending; window.__stirAutoPending=null; if(!go) return false; go(); return !!_stir; };
-    seeded(72, ()=>{ H.el('stir').onclick(); toEnd('click 1'); while(autoGo() && A.rounds.length<8) toEnd('auto'); A.n1=A.rounds.length;
-      H.el('stir').onclick(); toEnd('click 2'); while(autoGo() && A.rounds.length<16) toEnd('auto'); });
-    ROD_CAP_MIN=c0; ROD_CAP_PER_N=c1; if(_stir) H.play(); if(H.running()) H.play(); restore(); out.autocap=A; const r=A.rounds, n1=A.n1;
-    checks.autocap=A.p0.runDet===1 && n1===srep0.rounds && r.slice(0,n1).every((q,i)=>eq(q.lit,[1]) && q.round===i+1 && q.E>1.05 && q.pending===(i<n1-1)) &&
-      r.length>n1 && r.length<=2*srep0.rounds && r.slice(n1).every((q,i)=>eq(q.lit,[1]) && q.round===n1+i+1) && (r[n1].E<=1.05 || (r[n1].pending && r.length>=n1+2)); }
+    seeded(72, ()=>{ H.el('stir').onclick(); toEnd('click 1'); while(autoGo() && A.rounds.length<cap1) toEnd('auto'); A.n1=A.rounds.length;
+      H.el('stir').onclick(); toEnd('click 2'); while(autoGo() && A.rounds.length<2*cap1) toEnd('auto'); });
+    SREP.rounds1=srep0.rounds1; ROD_CAP_MIN=c0; ROD_CAP_PER_N=c1; if(_stir) H.play(); if(H.running()) H.play(); restore(); out.autocap=A; const r=A.rounds, n1=A.n1;
+    checks.autocap=A.p0.runDet===1 && n1===cap1 && r.slice(0,n1).every((q,i)=>eq(q.lit,[1]) && q.round===i+1 && q.E>1.05 && q.pending===(i<n1-1)) &&
+      r.length>n1 && r.length<=2*cap1 && r.slice(n1).every((q,i)=>eq(q.lit,[1]) && q.round===n1+i+1) && (r[n1].E<=1.05 || (r[n1].pending && r.length>=n1+2)); }
 
   if(only.includes('replan')){ window.__probeCfg({on:false});   // 5.06-exp: раздел сверяет длину раунда до шага — пробы Physics здесь выключены
     const P={}; restore(); window.__stirCfg(pageDef); const c0=ROD_CAP_MIN, c1=ROD_CAP_PER_N, e0=SREP.exitE, f0=SREP.exitFrac;   // 5.02-exp: обходы и скорость, сменённые посреди раунда, меняют его длину; 5.03-exp: уже пройденный ПУТЬ остаётся, остаток — по новым значениям
@@ -699,7 +699,7 @@
     checks.nogain=G.knot.nc===10 && G.knot.det===1 && G.knot.isUnknot && G.p0.runDet===1 && G.p0.E>8 && /local minimum \(not a circle\)/.test(G.p0.status) && eq(G.start.lit,[1]) && G.S.steps>1000 && !G.S.loose && !G.S.released &&
       /^P done \(round 1 after S\).*\(Stir\) done \(\d+ steps( \+ \d+ of Physics in \d+ probes?)?\) · Stir changed nothing$/.test(G.end.status) && Math.abs(G.end.E/G.p0.E-1)<1e-3 && G.end.same && G.end.pending && G.end.fails===1 && G.end.lower===false && G.end.run===1 && !G.end.noAuto && G.end.det===1 && G.end.invOk && G.end.reason==='equilibrium' &&
       G.chain.length>=1 && G.chain.every((q,i)=>eq(q.lit,[1]) && q.round===i+2 && q.run===i+2 && q.pending===(i<G.chain.length-1) && (q.lower? (q.fails===0 && / · lower minimum: Ê /.test(q.note)) : (q.fails===(i? (G.chain[i-1].lower? 1 : G.chain[i-1].fails+1) : 2) && / · (Stir changed nothing|no lower minimum found)$/.test(q.note)))) &&
-      (G.chainEnd.fails===2 || G.chainEnd.run===8 || G.chain[G.chain.length-1].E<=1.05) && G.chainEnd.noAuto &&
+      (G.chainEnd.fails===srep0.dry1 || G.chainEnd.run===srep0.rounds1 || G.chain[G.chain.length-1].E<=1.05) && G.chainEnd.noAuto &&
       !G.off.same && G.off.next===true && !G.phys1.pending && !G.phys1.stir && /^P done/.test(G.phys1.status) && !G.phys2.pending && !G.phys2.stir && G.phys2.noAuto && !G.phys2.same && Math.abs(G.phys2.E/G.end.E-1)>1e-3 && /^P done/.test(G.phys2.status) &&
       / · Stir changed nothing$/.test(G.tre.status) && G.tre.same && G.tre.pending && G.tre.fails===1 && G.tre.lower===false; }   // 5.09-exp: и у настоящего узла первая неудача — ещё не конец цепочки (следующий раунд идёт с другой раскладкой груш); конец — две подряд
 
@@ -958,7 +958,7 @@
     seeded(216, ()=>{ A.d1=chainRun(()=>H.el('stir').onclick(), 10); });
     // (C) предел SREP.rounds = 8 раундов от последнего нажатия — на самом правиле (живой цепочкой в 8 раундов его проверяет autocap): исход «ниже», det ≠ 1, всё прочее разрешает повтор
     { const sv={run:_stirRun, low:_stirLow, fails:_stirFails, noAuto:_stirNoAuto, last:_stirLast, det:_runDet}; _stirNoAuto=false; _stirLast=1; _stirLow=true; _stirFails=0; _runDet=7;
-      A.cap={r7:(_stirRun=7, stirAutoNext()), r8:(_stirRun=8, stirAutoNext()), nul:(_stirRun=1, _stirLow=null, stirAutoNext()), d1f1:(_runDet=1, _stirLow=false, _stirFails=1, stirAutoNext()), d1f2:(_stirFails=2, stirAutoNext()), dkLow:(_runDet=7, _stirLow=true, _stirFails=0, stirAutoNext()), dkNo:(_stirLow=false, _stirFails=1, stirAutoNext()), dkNo2:(_stirFails=2, stirAutoNext())};
+      A.cap={r7:(_stirRun=7, stirAutoNext()), r8:(_stirRun=8, stirAutoNext()), nul:(_stirRun=1, _stirLow=null, stirAutoNext()), d1f1:(_runDet=1, _stirLow=false, _stirFails=1, stirAutoNext()), d1f2:(_stirFails=2, stirAutoNext()), d1f5:(_stirFails=5, stirAutoNext()), d1f6:(_stirFails=6, stirAutoNext()), d1r23:(_stirFails=0, _stirRun=23, stirAutoNext()), d1r24:(_stirRun=24, stirAutoNext()), dkLow:(_runDet=7, _stirLow=true, _stirFails=0, _stirRun=1, stirAutoNext()), dkNo:(_stirLow=false, _stirFails=1, stirAutoNext()), dkNo2:(_stirFails=2, stirAutoNext())};
       _stirRun=sv.run; _stirLow=sv.low; _stirFails=sv.fails; _stirNoAuto=sv.noAuto; _stirLast=sv.last; _runDet=sv.det; }
     // (D) 5.09-exp (разбор): вердикт на самом правиле — выигрыш, невидимый в трёх цифрах (52.93 → 52.87), «ниже» не считается (то же правило ничьей, что у рекорда серии: иначе «Ê 52.9 → 52.9» и автоповтор, а главный вид оставался на попытке №1); видимый — «ниже»; форма покоя при другой толщине — сравнения нет (как раунд не из покоя)
     { const sv={note:_stirNote, round:_spRound, e0:_stirE0, e1:_lastTryE, k0:(typeof _stirKey0!=='undefined'? _stirKey0 : null), s0:_stirSig0, s1:_lastTrySig, low:_stirLow, fails:_stirFails};
@@ -968,13 +968,13 @@
     restore(); out.auto2=A;
     const rule=(q, i, R)=>q.run===i+1 && q.round===i+1 && eq(q.lit,[1]) && q.sh===shOf(q.round) && q.fails0===(i? R[i-1].fails : 0) && q.lower0===null &&   // старт: нажатие обнуляет счёт неудач, исход прошлого раунда забыт; раскладка раунда сдвинута
       q.lower===(!isFinite(q.E0) || (!q.same && q.E1<q.E0*(1-SREP.same) && fmtE(q.E1)!==fmtE(q.E0))) && q.fails===(q.lower? 0 : (i? R[i-1].fails : 0)+1) && q.tail===noteOf(q) &&
-      q.pending===((q.det!==1 || q.shown>1.05) && q.fails<2 && q.run<SREP.rounds) && (q.pending || q.noAuto);   // 5.09-exp: любому узлу — до двух неудач подряд (узлу с det 1 — и пока не кольцо), предел SREP.rounds
+      q.pending===((q.det!==1 || q.shown>1.05) && q.fails<(q.det===1? SREP.dry1 : SREP.dry) && q.run<(q.det===1? SREP.rounds1 : SREP.rounds)) && (q.pending || q.noAuto);   /* 5.25-exp: узел с det 1 — до SREP.dry1 = 6 неудач подряд и SREP.rounds1 = 24 раундов, остальным — dry = 2 и rounds = 8 */   // 5.09-exp: любому узлу — до двух неудач подряд (узлу с det 1 — и пока не кольцо), предел SREP.rounds
     const R=A.real, T=A.d1;
     checks.auto2=A.p0.det!==1 && R.length>=1 && R.every((q,i)=>q.det===A.p0.det && rule(q, i, R)) && !R[R.length-1].pending && (R[R.length-1].fails===2 || R[R.length-1].run===SREP.rounds) &&   // конец цепочки настоящего узла — две неудачи подряд (или предел раундов)
       (!node22 || (R.length===4 && !R[0].lower && R[0].pending && R[0].tail===' · no lower minimum found' && R[0].E1>R[0].E0 && R[1].lower && Math.abs(R[1].E0-R[0].E0)<=1e-12*R[0].E0 && / · lower minimum: Ê \d[\d.]* → \d[\d.]*$/.test(R[1].tail) && !R[2].lower && R[2].pending && !R[3].lower && R[3].fails===2 && R[3].E0===R[1].E1)) &&   // Node 22, узел 40/7 (с 5.23-exp: ведомые шаги ядра с мягкой точностью — траектории раундов другие; у 40/2 теперь две неудачи подряд): неудача (вид вернулся к исходной форме) → «ниже» с той же формы другой раскладкой → две неудачи подряд с новой лучшей формы — конец
-      A.torus.det===1 && A.torus.isUnknot && A.t0.det===1 && A.t0.E>8 && T.length>=2 && T.every((q,i)=>q.det===1 && rule(q, i, T)) && !T[T.length-1].pending && (T[T.length-1].fails===2 || T[T.length-1].run===SREP.rounds || T[T.length-1].shown<=1.05) &&
+      A.torus.det===1 && A.torus.isUnknot && A.t0.det===1 && A.t0.E>8 && T.length>=2 && T.every((q,i)=>q.det===1 && rule(q, i, T)) && !T[T.length-1].pending && (T[T.length-1].fails===SREP.dry1 || T[T.length-1].run===SREP.rounds1 || T[T.length-1].shown<=1.05) &&
       T.some(q=>!q.lower && q.pending) &&   // неудача у узла с det 1 — ещё не конец
-      eq(A.cap, {r7:true, r8:false, nul:false, d1f1:true, d1f2:false, dkLow:true, dkNo:true, dkNo2:false}) &&
+      eq(A.cap, {r7:true, r8:false, nul:false, d1f1:true, d1f2:true, d1f5:true, d1f6:false, d1r23:true, d1r24:false, dkLow:true, dkNo:true, dkNo2:false}) &&
       eq(A.verdict, {tie:{t:' · no lower minimum found', low:false, fails:1}, vis:{t:' · lower minimum: Ê 52.9 → 52.8', low:true, fails:0}, up:{t:' · no lower minimum found', low:false, fails:1}, key:{t:'', low:true, fails:0}}); }
 
   if(only.includes('restwin')){ const W={}; restore(); window.__stirCfg(pageDef);   // 5.09-exp (A6b): форма покоя, с которой раунд стартовал, — попытка №1 серии «S → P» и тогда, когда окна лучшей попытки нет (Tries 1); раунд, кончившийся покоем выше, возвращает главный вид к ней

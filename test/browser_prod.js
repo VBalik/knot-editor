@@ -19,7 +19,7 @@
 'use strict';
 const fs=require('fs'), path=require('path'), {chromium}=require('playwright');
 const ROOT=path.resolve(__dirname, '..'), SRC=path.resolve(process.env.BP_PAGE||path.join(ROOT, 'index.html')), DIR=path.resolve(process.env.BP_DIR||path.join(ROOT, 'test/out/browser_prod'));
-const FIELDS=['s2n','s2a','s2z','s2w','s2v','s2l','s2e','s2b','s2p','s2j'], DEF={s2n:4, s2a:10, s2z:0, s2w:0.02, s2v:0.25, s2l:6, s2e:0.6, s2b:0, s2p:1, s2j:1};
+const FIELDS=['s2n','s2a','s2z','s2w','s2v','s2l','s2e','s2b','s2p','s2j'], DEF={s2n:4, s2a:10, s2z:0, s2w:0.02, s2v:0.25, s2l:2, s2e:0.6, s2b:0, s2p:1, s2j:1};
 fs.mkdirSync(DIR, {recursive:true});
 const sleep=ms=>new Promise(r=>setTimeout(r, ms));
 function localThree(html){ const n0=html.length;
@@ -59,9 +59,9 @@ function localThree(html){ const n0=html.length;
     C.versionPlain=/^\d+\.\d\d$/.test(L0.ver) && L0.tag==='v'+L0.ver && !L0.words.exp;
     C.noStrip=!L0.strip && !L0.stripShown && L0.fields.length===0 && !L0.words.test && !L0.words.temp;
     C.savedTestValuesIgnored=FIELDS.every(id=>L0.cfg[id]===DEF[id]) && L0.thick==='3';   // тестовые значения не действуют, обычная настройка (Thick.) прочитана
-    C.tooltipNoFields=L0.title.length>200 && !/\bfields?\b|energy exit|background|on demand|Physics probes|test parameter/i.test(L0.title) && /pears/.test(L0.title) && /0\.6 of the rest energy/.test(L0.title) && /up to 8 rounds/.test(L0.title);
+    C.tooltipNoFields=L0.title.length>200 && !/\bfields?\b|energy exit|background|on demand|Physics probes|test parameter/i.test(L0.title) && /pears/.test(L0.title) && /0\.6 of the rest energy/.test(L0.title) && /up to 24 rounds per click \(8 for a true knot\)/.test(L0.title);
     { const srep=await page.evaluate(()=>window.__srepCfg()), t=L0.title, c=L0.cfg; out.steps.tooltip={title:t, rounds:srep.rounds, lapsKnot:srep.lapsKnot};
-      C.tooltipFromDefaults=t.indexOf('pears: '+c.s2n+' short stretches')>=0 && t.indexOf('has fallen to '+c.s2e+' of the rest energy')>=0 && t.indexOf('up to '+c.s2l+' laps of the pears')>=0 && (srep.lapsKnot===0.5? /any other knot half a lap/.test(t) : t.indexOf('any other knot '+srep.lapsKnot+' of a lap')>=0) && t.indexOf('up to '+srep.rounds+' rounds')>=0; }
+      C.tooltipFromDefaults=t.indexOf('pears: '+c.s2n+' short stretches')>=0 && t.indexOf('has fallen to '+c.s2e+' of the rest energy')>=0 && t.indexOf('up to '+c.s2l+' laps of the pears')>=0 && (srep.lapsKnot===0.5? /any other knot half a lap/.test(t) : t.indexOf('any other knot '+srep.lapsKnot+' of a lap')>=0) && t.indexOf('up to '+srep.rounds1+' rounds per click ('+srep.rounds+' for a true knot)')>=0 && srep.rounds1===24 && srep.rounds===8; }
     const fitsL=L=>L.lay.docW<=L.lay.winW && L.lay.docH<=L.lay.winH && L.lay.glTop-L.lay.tbBottom>=0 && L.lay.glTop-L.lay.tbBottom<=14 && L.lay.glH>300 && L.lay.kids.filter(k=>k[1]>k[0]).every((k,i,a)=>k[1]<=L.lay.tbRight+1 && (i===0 || k[0]>=a[i-1][1]-1 || k[2]>=a[i-1][3]-1));   // видимые элементы строки кнопок: в пределах панели, друг на друга не наезжают (скрытые — нулевого размера — не в счёт)
     const layW={}; for(const [w, h] of [[1280, 800], [1920, 1080]]){ await page.setViewportSize({width:w, height:h}); await sleep(600); layW[w]=await look(); await page.screenshot({path:path.join(DIR, 'prod_'+w+'.png')}); }
     await page.setViewportSize({width:1500, height:900}); await sleep(600); out.steps.layout={1280:layW[1280].lay, 1500:L0.lay, 1920:layW[1920].lay};

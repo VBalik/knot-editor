@@ -29,7 +29,7 @@
         TextDecoder, TextEncoder, URL, Blob:function(){}, navigator:{userAgent:'stirpar', hardwareConcurrency:4}, location:{protocol:'blob:', href:'blob:stirpar', host:''},
         addEventListener(){}, removeEventListener(){}, fetch:async()=>{ throw new Error('no fetch'); }, __noWallGate:true,
         importScripts(){ sb.THREE=Object.assign({}, T); },
-        postMessage(m){ if(me.dead) return; if(m && m.type==='sdone') me.done={E:m.E, r:m.r, steps:m.steps, note:m.note, reason:m.reason}; if(me.onmessage) me.onmessage({data:m}); } };
+        postMessage(m){ if(me.dead) return; if(m && m.type==='sdone') me.done={E:m.E, r:m.r, steps:m.steps, note:m.note, reason:m.reason, v0:m.verts? [m.verts[0], m.verts[1], m.verts[2]] : null}; if(me.onmessage) me.onmessage({data:m}); } };
       sb.self=sb; vm.createContext(sb); this.sb=sb;
       try{ script.runInContext(sb); }catch(e){ setImmediate(()=>{ if(me.onerror) me.onerror({message:String(e && e.message || e)}); }); } }
     postMessage(m){ const me=this; if(m && m.type==='stir') this.msg=m; setImmediate(()=>{ if(me.dead) return; if(m && m.type==='stir') m.postMs=20; Promise.resolve(me.sb.self.onmessage({data:m})).catch(e=>{ if(me.onerror) me.onerror({message:String(e)}); }); }); }
@@ -52,16 +52,18 @@
   const finishP=async()=>{ const ok=await until(()=>!_sp, BUD); while(_stir) window.__knotStir(200); runP(); return ok; };
 
   if(only.includes('A')){ const b=knot(), A={start:b}; dbg('A knot', JSON.stringify(b)); const Erest=normE(); ALL=[];
-    press(); A.launch={mode:_stir? _stir.mode : null, sp:!!_sp, K:_sp? _sp.K : 0, msgs:ALL.map(w=>w.msg? {r:w.msg.r, n:w.msg.verts.length/3, det:w.msg.det} : null), status:status().slice(0,120)};
+    press(); const X0a=[verts[0].x, verts[0].y, verts[0].z]; A.launch={mode:_stir? _stir.mode : null, sp:!!_sp, K:_sp? _sp.K : 0, msgs:ALL.map(w=>w.msg? {r:w.msg.r, n:w.msg.verts.length/3, det:w.msg.det} : null), status:status().slice(0,120)};
     dbg('A launch', JSON.stringify(A.launch)); A.fin=await finishP(); dbg('A fin', A.fin, status().slice(0,120)); A.workers=ALL.map(w=>w.done); A.dead=ALL.every(w=>w.dead); A.end=state(b);
     const Ew=A.workers.filter(Boolean).map(d=>d.E), Emin=Math.min(...Ew);
-    A.pending=!!window.__stirAutoPending; const n0=ALL.length; let next=null;
-    if(A.pending){ const go=window.__stirAutoPending; window.__stirAutoPending=false; go(); fire(); next={mode:_stir? _stir.mode : null, rs:ALL.slice(n0).map(w=>w.msg && w.msg.r), status:status().slice(0,100)}; await finishP(); }
-    A.next=next; A.after=state(b); out.A=A;
+    A.pending=!!window.__stirAutoPending; window.__stirAutoPending=false; A.after=state(b);
+    // 5.25-exp: цепочка без ожидания — номера раундов подряд, каждый следующий раунд стартует с формы покоя или с исхода одного из законченных раундов, который был ниже
+    const same3=(a,c)=>a && c && a[0]===c[0] && a[1]===c[1] && a[2]===c[2], dn=ALL.map(w=>w.done).filter(Boolean);
+    A.rs=ALL.map(w=>w.msg && w.msg.r); A.from=ALL.map(w=>{ if(!w.msg) return 'none'; const v=[w.msg.verts[0], w.msg.verts[1], w.msg.verts[2]]; if(same3(v, X0a)) return 'rest'; const d=dn.find(q=>same3(q.v0, v)); return d? 'r'+d.r : 'unknown'; });
+    A.n=ALL.length; A.done=dn.length; out.A=A;
     checks.launchThree=A.launch.mode==='par' && A.launch.sp && A.launch.K===3 && A.launch.msgs.length===3 && A.launch.msgs.map(m=>m && m.r).join()==='1,2,3' && A.launch.msgs.every(m=>m && m.n===N) && /3 rounds in parallel/.test(A.launch.status);
-    checks.bestTaken=A.fin && A.dead && Ew.length===3 && Math.abs(A.end.E/Emin-1)<2e-3 && /best of 3 parallel rounds/.test(A.end.status) && /^P done \(round 3 after S\)/.test(A.end.status) && !A.end.running && !A.end.stir && !A.end.sp;
+    checks.bestTaken=A.fin && A.dead && Ew.length>=6 && Math.abs(A.end.E/Math.min(Emin, Erest)-1)<2e-3 && new RegExp('best of '+A.done+' rounds on 3 threads').test(A.end.status) && new RegExp('^P done \\(round '+A.n+' after S\\)').test(A.end.status) && !A.end.running && !A.end.stir && !A.end.sp;
     checks.physicsIntact=A.end.detOk && A.end.clear3D>=0.999999 && Math.abs(A.end.lenRel)<1e-9 && A.after.detOk && A.after.clear3D>=0.999999 && Math.abs(A.after.lenRel)<1e-9;
-    checks.autoNextTriple=!A.pending || (next && next.mode==='par' && next.rs.join()==='4,5,6');
+    checks.chainNoWait=A.n>=6 && A.rs.every((r,i)=>r===i+1) && A.from.slice(0,3).every(f=>f==='rest') && A.from.every(f=>f==='rest' || /^r\d+$/.test(f)) && A.from.every((f,i)=>f==='rest' || +f.slice(1)<=i) && !A.pending;   // без пачек: раунды 1, 2, 3, 4… подряд; старт — форма покоя либо исход более раннего раунда; после цепочки автоповтора нет
     out.Erest=Erest; }
 
   if(only.includes('B')){ const b=knot(), B={}; const X0=verts.map(v=>v.clone()), E0=normE();
@@ -77,7 +79,7 @@
 
   if(only.includes('C')){ const b=knot(), C={}; ALL=[];
     press(); C.ok=await until(()=>_sp && _sp.last.some(Boolean), BUD); C.during={status:status().slice(0,100), sp:!!_sp};
-    H.el('play').onclick(); C.stopped={sp:!!_sp, stir:!!_stir, running:H.running(), dead:ALL.length===3 && ALL.every(w=>w.dead), status:status().slice(0,80), play:H.el('play').textContent};
+    H.el('play').onclick(); C.stopped={sp:!!_sp, stir:!!_stir, running:H.running(), dead:ALL.length>=3 && ALL.every(w=>w.dead), status:status().slice(0,80), play:H.el('play').textContent};
     H.play(); runP(); C.end=state(b); out.C=C;
     checks.stopKills=C.ok && /rounds in parallel/.test(C.during.status) && !C.stopped.sp && !C.stopped.stir && !C.stopped.running && C.stopped.dead && /^S cancelled/.test(C.stopped.status) &&
       !C.end.running && C.end.detOk && C.end.clear3D>=0.999999 && Math.abs(C.end.lenRel)<1e-9 && /^P done/.test(C.end.status); }

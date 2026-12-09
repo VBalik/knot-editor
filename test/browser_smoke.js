@@ -21,7 +21,7 @@ const ROOT=path.resolve(__dirname, '..'), DIR=process.env.BS_DIR? path.resolve(p
 const SRC=process.env.BS_PAGE? path.resolve(process.env.BS_PAGE) : path.join(ROOT, 'index.html'), COPY=path.join(DIR, 'page.html');
 const FIELDS=['s2n','s2a','s2z','s2w','s2v','s2l','s2e','s2b','s2p','s2j'];   // поля полосы тестовых параметров в порядке разметки (id прежние, с 5.07-exp; 5.09-exp: новое поле s2e, laps — перед energy exit и background)
 const LABELS=['pears','strength','zone','width','speed','laps','energy exit','background','Physics probes','on demand'];   // 5.08-exp: подписи словами (было n A Z w v bg laps P J); 5.09-exp: десять полей
-const DEFAULTS='4,10,0,0.02,0.25,6,0.6,0,1,1';   // 5.09-exp: умолчания полей в порядке разметки (background 0 — было 1, laps 6 — было 40, energy exit 0.6 — новое)
+const DEFAULTS='4,10,0,0.02,0.25,2,0.6,0,1,1';   // 5.09-exp: умолчания полей в порядке разметки (background 0 — было 1, laps 6 — было 40, energy exit 0.6 — новое)
 const NCHECKS=33;   // 5.08-exp: 31 проверка (было 28); 5.09-exp: 33
 const GONE=['stir1','stir2','stir3','s3n','s3a','s3w','s3v','s3b','s3l'];   // 5.07-exp: Stir 3 убран; 5.08-exp: Stir 1 убран, Stir 2 стал кнопкой #stir
 fs.mkdirSync(DIR, {recursive:true});
@@ -72,7 +72,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
       out.steps.disabledHover={idle:dim0, hover:dim1}; C.disabledHoverSame=dim0.disabled && !dim0.hover && dim1.hover && /gradient/.test(dim0.bg) && dim0.bg===dim1.bg && dim0.filter===dim1.filter && dim0.border===dim1.border && dim0.shadow===dim1.shadow; }
     C.debugFields=fields.every(f=>!f.missing && f.type==='number' && f.vis && f.title.length>10) && fields.map(f=>f.label).join('|')===LABELS.join('|') && fields.map(f=>f.value).join(',')===DEFAULTS &&
       fields[0].min==='4' && fields[0].max==='8' && fields[0].step==='2' && fields[6].min==='0.05' && fields[6].max==='1' && fields[6].step==='0.05' && /^Stir: energy exit/.test(fields[6].title) && /^Stir: background — 0: only the pears push/.test(fields[7].title) &&
-      out.steps.load.cfg.s2b===0 && out.steps.load.cfg.s2l===6 && out.steps.load.cfg.s2e===0.6 && /^\d+\.\d\d-exp$/.test(out.steps.load.ver) && out.steps.load.tag==='v'+out.steps.load.ver && gone.inputs===FIELDS.length && JSON.stringify(Object.keys(out.steps.load.cfg).sort())===JSON.stringify(FIELDS.slice().sort()) &&
+      out.steps.load.cfg.s2b===0 && out.steps.load.cfg.s2l===2 && out.steps.load.cfg.s2e===0.6 && /^\d+\.\d\d-exp$/.test(out.steps.load.ver) && out.steps.load.tag==='v'+out.steps.load.ver && gone.inputs===FIELDS.length && JSON.stringify(Object.keys(out.steps.load.cfg).sort())===JSON.stringify(FIELDS.slice().sort()) &&
       /Stir test parameters/.test(strip.text) && /temporary/i.test(strip.text) && /^Test parameters of Stir \(temporary/.test(strip.title);
     // --- 5.08-exp: ЧИСЛО ГРУШ — чётное 4…8. Поле принимает 4, 6, 8; другое значение приводится к допустимому: целая часть, нечётное — вверх до чётного, затем пределы
     //     (5 → 6, 7 → 8, 6.9 → 6, 3 → 4, 9 → 8); стрелки поля шагают через 2; люк стенда — то же правило, не число — значение прежнее
@@ -329,7 +329,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r, ms));
     C.settingsSurviveReload=beforeReload.cfg.s2n===6 && beforeReload.cfg.s2a===250 && beforeReload.cfg.s2w===0.5 && beforeReload.s2w==='0.5' && beforeReload.ls.s2n===6 && beforeReload.ls.s2a===250 && beforeReload.ls.s2z===undefined && beforeReload.ls.s2l===undefined && beforeReload.ls.s2p===undefined && beforeReload.ls.s2j===undefined &&
       beforeReload.ls.s2e===0.45 && beforeReload.ls.s2b===undefined && beforeReload.ls.s2v===undefined &&   /* 5.09-exp: energy exit сохраняется так же; фон 0 и скорость 0.25 — умолчания, их в настройках нет */
       GONE.every(id=>!(id in beforeReload.ls)) && afterReload.cfg.s2n===6 && afterReload.cfg.s2a===250 && afterReload.cfg.s2w===0.5 && afterReload.cfg.s2v===0.25 && afterReload.cfg.s2z===0 && afterReload.cfg.s2e===0.45 && afterReload.cfg.s2b===0 &&
-      afterReload.vals.join(',')==='6,250,0,0.5,0.25,6,0.45,0,1,1' && afterReload.cfg.s2j===1 && afterReload.msN==='2';   // в настройках только изменённые поля (s2z, s2b, s2v вернули к умолчанию — их там нет)
+      afterReload.vals.join(',')==='6,250,0,0.5,0.25,2,0.45,0,1,1' && afterReload.cfg.s2j===1 && afterReload.msN==='2';   // в настройках только изменённые поля (s2z, s2b, s2v вернули к умолчанию — их там нет)
     await page.evaluate(()=>{ try{ localStorage.removeItem('knotEditorSettings'); }catch(e){} });
     // --- 5.04-exp: ВИД 3D ЗА РАЗМЕРОМ УЗЛА (жалоба владельца: «После Stir узел плохо визуализируется, масштабирование скачет в процессе»).
     // (а) кольцо размером с распутанный узел Хакена (длина 416, радиус 66) при Thick. 1 видно ЦЕЛИКОМ: у каждой из 72 точек кольца на снимке есть пиксели нити
